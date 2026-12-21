@@ -3,6 +3,8 @@
 ICMP ping and traceroute for Python on Linux, Windows and macOS. Plain functions for scripts, a `Client`
 for loops, and a command line with a terminal UI and a desktop UI.
 
+![The desktop UI on the Ping page](docs/gui.png)
+
 ## Install
 
 ```bash

@@ -5,6 +5,8 @@ para laços de medição, e uma linha de comando com interface de terminal e int
 
 Este documento é a versão em português. A versão em inglês está em [README.md](README.md).
 
+![A interface desktop na página Ping](docs/gui.png)
+
 ## Instalação
 
 ```bash
