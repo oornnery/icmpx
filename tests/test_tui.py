@@ -348,8 +348,8 @@ def test_saving_a_report_writes_text_and_svg(
     t.press("ctrl+s")
 
     txt = next(tmp_path.glob("icmpx-ping-127.0.0.1-*.txt"))
-    assert txt.with_suffix(".svg").read_text().startswith("<svg")
-    lines = txt.read_text().splitlines()
+    assert txt.with_suffix(".svg").read_text(encoding="utf-8").startswith("<svg")
+    lines = txt.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "icmpx Ping report"
     assert "target:  127.0.0.1" in lines
     assert "summary: 2 sent, 2 received, 0% loss, min/avg/max/stdev = 1.50/1.50/1.50/0.00 ms" in lines
