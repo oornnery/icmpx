@@ -117,6 +117,7 @@ def _trace_job(host: str) -> Iterator[Hop]:
 
 
 def _mtr_job(host: str) -> Iterator[tuple[tuple[int, str, Stats], ...]]:
+    """One probe per yield: `cancel` stops it after the hop being probed."""
     addr = _resolve(host)
     stats: dict[int, Stats] = {}
     names: dict[int, str] = {}
@@ -124,13 +125,15 @@ def _mtr_job(host: str) -> Iterator[tuple[tuple[int, str, Stats], ...]]:
     with Client() as client:
         while True:
             started = time.monotonic()
-            hops = client.traceroute(addr, probes=1)
-            if hops and hops[-1].replies[0].ok:
-                end = min(end or hops[-1].ttl, hops[-1].ttl)
-            for hop in hops[:end]:
-                stats[hop.ttl] = stats.get(hop.ttl, Stats()).add(hop.replies[0])
-                names[hop.ttl] = hop.addr or names.get(hop.ttl, "*")
-            yield tuple((ttl, names[ttl], stats[ttl]) for ttl in sorted(stats) if end is None or ttl <= end)
+            for ttl in range(1, (end or MAX_HOPS) + 1):
+                reply = client.probe(addr, ttl=ttl)
+                stats[ttl] = stats.get(ttl, Stats()).add(reply)
+                names[ttl] = reply.addr or names.get(ttl, "*")
+                if reply.ok:
+                    end = ttl
+                yield tuple((t, names[t], stats[t]) for t in sorted(stats) if end is None or t <= end)
+                if reply.ok or reply.type == DEST_UNREACHABLE:
+                    break
             _pause(started, ROUND_S)
 
 
