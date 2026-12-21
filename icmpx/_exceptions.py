@@ -1,4 +1,2 @@
-class RawSocketPermissionError(PermissionError):
-    """Lançada quando criação do raw socket falha por falta de privilégios."""
-
-    pass
+class SocketPermissionError(PermissionError):
+    """No ICMP socket could be opened: no ping socket, and the process is not root and lacks CAP_NET_RAW."""

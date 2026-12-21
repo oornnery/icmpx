@@ -1,464 +1,363 @@
 from __future__ import annotations
 
-import logging
-import os
-import select
+import itertools
+import secrets
 import socket
 import struct
+import sys
 import time
-import uuid
-from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
+from ._exceptions import SocketPermissionError
 from ._models import (
-    EchoReply,
-    EchoRequest,
-    EchoResult,
-    ICMPPacket,
-    IPHeader,
-    ReceivedPacket,
-    SentPacket,
-    TracerouteEntry,
-    TracerouteResult,
+    DEST_UNREACHABLE,
+    ECHO_REPLY,
+    ECHO_REQUEST,
+    PARAMETER_PROBLEM,
+    REDIRECT,
+    TIME_EXCEEDED,
+    Hop,
+    Reply,
 )
 
-from ._exceptions import RawSocketPermissionError
+if sys.platform == "win32":
+    from . import _windows
 
-# ICMP types
-ICMP_ECHO_REPLY = 0
-ICMP_DEST_UNREACHABLE = 3
-ICMP_SOURCE_QUENCH = 4  # Obsoleto, mas reservado
-ICMP_REDIRECT = 5
-ICMP_ECHO_REQUEST = 8
-ICMP_TIME_EXCEEDED = 11
-ICMP_PARAMETER_PROBLEM = 12
-ICMP_TIMESTAMP_REQUEST = 13
-ICMP_TIMESTAMP_REPLY = 14
+if TYPE_CHECKING:
+    from types import TracebackType
 
-logger = logging.getLogger("icmpx")
-if not logger.handlers:
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+_ICMP_HEADER = struct.Struct("!BBHHH")  # type, code, checksum, identifier, sequence
+_IP_MIN_HEADER = 20
+_MAX_PAYLOAD = 65507 - _ICMP_HEADER.size
+_RECV_BUFFER = 65535
+
+# Linux: the kernel drops every ICMP type whose bit is set, so the socket only queues answers.
+_SOL_RAW, _ICMP_FILTER = 255, 1
+_ANSWER_TYPES = (
+    ECHO_REPLY,
+    DEST_UNREACHABLE,
+    REDIRECT,
+    TIME_EXCEEDED,
+    PARAMETER_PROBLEM,
+)
+_FILTER = struct.pack("I", ~sum(1 << t for t in _ANSWER_TYPES) & 0xFFFFFFFF)
+
+# Linux ping sockets (SOCK_DGRAM) need no privilege when net.ipv4.ping_group_range allows the group.
+# The kernel sets the identifier, strips the IP header and only delivers this socket's answers.
+_IP_RECVERR, _IP_RECVTTL, _IP_TTL = 11, 12, 2
+_EXTENDED_ERR = struct.Struct("IBBBBII")  # sock_extended_err: errno, origin, type, code, pad, info, data
+_ORIGIN_ICMP = 2
+_ANCILLARY_SIZE = 256
+
+_Answer = tuple[str, int | None, int, int]  # source address, ttl, icmp type, icmp code
+
+# One counter for the process: clients in different threads never share an identifier.
+_idents = itertools.count(secrets.randbits(16))
+
+
+def resolve(host: str) -> str:
+    """The IPv4 address of `host`. Raises `socket.gaierror` when it has none."""
+    return str(socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0])
+
+
+def reverse_dns(addr: str) -> str | None:
+    try:
+        return socket.gethostbyaddr(addr)[0]
+    except OSError:
+        return None
+
+
+def checksum(data: bytes) -> int:
+    """RFC 1071 internet checksum."""
+    if len(data) % 2:
+        data += b"\x00"
+    total: int = sum(struct.unpack(f"!{len(data) // 2}H", data))
+    while total >> 16:
+        total = (total >> 16) + (total & 0xFFFF)
+    return ~total & 0xFFFF
+
+
+def build_echo(ident: int, seq: int, size: int = 0) -> bytes:
+    """An ICMP echo request with `size` zero bytes of payload."""
+    payload = bytes(size)
+    header = _ICMP_HEADER.pack(ECHO_REQUEST, 0, 0, ident, seq)
+    return _ICMP_HEADER.pack(ECHO_REQUEST, 0, checksum(header + payload), ident, seq) + payload
+
+
+def _icmp_offset(data: bytes) -> int | None:
+    """Where the ICMP header starts in an IPv4 datagram, or None if it does not fit."""
+    if len(data) < _IP_MIN_HEADER or data[0] >> 4 != 4:
+        return None
+    offset = (data[0] & 0x0F) * 4
+    if offset < _IP_MIN_HEADER or len(data) < offset + _ICMP_HEADER.size:
+        return None
+    return offset
+
+
+def parse_reply(raw: bytes, addr: str, ident: int, seq: int) -> _Answer | None:
+    """Read an IPv4 datagram as the answer to echo request (`ident`, `seq`) sent to `addr`.
+
+    Returns (source address, ttl, icmp type, icmp code), or None when the datagram is
+    malformed, fails its checksum, or answers some other request.
+    """
+    offset = _icmp_offset(raw)
+    if offset is None:
+        return None
+    icmp = raw[offset:]
+    kind, code, _, got_ident, got_seq = _ICMP_HEADER.unpack_from(icmp)
+    if kind == ECHO_REQUEST or checksum(icmp) != 0:  # our own request on loopback, or corrupt
+        return None
+    src = socket.inet_ntoa(raw[12:16])
+    dest = src  # an echo reply comes from the address the request went to
+    if kind != ECHO_REPLY:
+        # An error carries the IP header and first 8 bytes of the request that caused it.
+        inner = icmp[_ICMP_HEADER.size :]
+        inner_offset = _icmp_offset(inner)
+        if inner_offset is None:
+            return None
+        inner_kind, _, _, got_ident, got_seq = _ICMP_HEADER.unpack_from(inner, inner_offset)
+        if inner_kind != ECHO_REQUEST:
+            return None
+        dest = socket.inet_ntoa(inner[16:20])
+    if (dest, got_ident, got_seq) != (addr, ident, seq):
+        return None
+    return src, raw[8], int(kind), int(code)
+
+
+def _recv_unprivileged(sock: socket.socket, addr: str, seq: int) -> _Answer | None:
+    """Read one message from a ping socket as the answer to request `seq` sent to `addr`."""
+    try:
+        data, ancillary, _, src = sock.recvmsg(_RECV_BUFFER, _ANCILLARY_SIZE)
+    except TimeoutError:
+        raise
+    except OSError:  # an ICMP error is waiting: the queue holds our request and who rejected it
+        return _recv_error(sock, seq)
+    if len(data) < _ICMP_HEADER.size or src[0] != addr:
+        return None
+    kind, code, _, _, got_seq = _ICMP_HEADER.unpack_from(data)
+    if kind != ECHO_REPLY or got_seq != seq:
+        return None
+    ttls = [v for level, option, v in ancillary if (level, option) == (socket.IPPROTO_IP, _IP_TTL)]
+    return addr, int.from_bytes(ttls[0][:4], sys.byteorder) if ttls else None, int(kind), int(code)
+
+
+def _recv_error(sock: socket.socket, seq: int) -> _Answer | None:
+    try:
+        data, ancillary, _, _ = sock.recvmsg(_RECV_BUFFER, _ANCILLARY_SIZE, socket.MSG_ERRQUEUE)
+    except OSError:
+        return None
+    if len(data) < _ICMP_HEADER.size or _ICMP_HEADER.unpack_from(data)[4] != seq:
+        return None
+    for level, option, value in ancillary:
+        if (level, option) != (socket.IPPROTO_IP, _IP_RECVERR) or len(value) < _EXTENDED_ERR.size + 8:
+            continue
+        _, origin, kind, code, *_ = _EXTENDED_ERR.unpack_from(value)
+        if origin == _ORIGIN_ICMP:
+            offender = value[_EXTENDED_ERR.size + 4 : _EXTENDED_ERR.size + 8]  # sockaddr_in.sin_addr
+            return socket.inet_ntoa(offender), None, int(kind), int(code)
+    return None
 
 
 class Client:
+    """ICMP echo over one IPv4 socket.
+
+    Linux and macOS use an unprivileged ping socket when the kernel allows one, and a raw
+    socket (root or CAP_NET_RAW) otherwise; `privileged=True` asks for the raw socket.
+    Windows uses the system ICMP API, which needs no privilege and ignores `source`.
+    The socket opens on first use and stays open until `close()` or the end of the
+    `with` block. A client is not thread-safe: use one per thread.
+    """
+
     def __init__(
-        self,
-        bind_addr: str | None = None,
-        timeout: float = 1.0,
-        default_ttl: int = 64,
-        resolve_dns_default: bool = False,
+        self, timeout: float = 1.0, ttl: int = 64, source: str | None = None, privileged: bool = False
     ) -> None:
-        self.bind_addr = bind_addr
         self.timeout = timeout
-        self.default_ttl = default_ttl
-        self.resolve_dns_default = resolve_dns_default
+        self.ttl = ttl
+        self.source = source
+        self.privileged = privileged
         self._sock: socket.socket | None = None
-        self._identifier = uuid.uuid4().int & 0xFFFF
-        self._next_sequence = 0
+        self._handle: int | None = None  # Windows ICMP handle
+        self._kernel_matched = False  # Linux ping socket: the kernel matches answers and strips the IP header
+        self._ident = next(_idents) & 0xFFFF
+        self._seq = 0
 
     def __enter__(self) -> Client:
         return self
 
-    def __exit__(self, exc_type, exc_value, traceback) -> None:
-        if self._sock:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self._sock is not None:
             self._sock.close()
             self._sock = None
+        if sys.platform == "win32" and self._handle is not None:
+            _windows.close_handle(self._handle)
+            self._handle = None
 
-    # ------------- Utilitários DNS/IP -------------
-
-    @staticmethod
-    def valid_ip(addr: str) -> bool:
-        try:
-            socket.inet_aton(addr)
-            return True
-        except OSError:
-            return False
-
-    @staticmethod
-    def resolve_host(host: str) -> str:
-        try:
-            return socket.gethostbyname(host)
-        except socket.gaierror as exc:
-            raise RuntimeError(f"Não foi possível resolver host: {host}") from exc
-
-    @staticmethod
-    def reverse_dns(addr: str) -> str | None:
-        try:
-            return socket.gethostbyaddr(addr)[0]
-        except socket.herror:
-            return None
-
-    # ------------- Contextos de socket -------------
-
-    def _create_socket(self) -> socket.socket:
+    def _open(self) -> socket.socket:
+        if sys.platform in ("linux", "darwin") and not self.privileged:
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
+            except PermissionError:
+                pass  # ping sockets are closed to this group: fall back to a raw socket
+            else:
+                if sys.platform == "linux":  # macOS delivers what a raw socket would, IP header included
+                    sock.setsockopt(socket.IPPROTO_IP, _IP_RECVERR, 1)
+                    sock.setsockopt(socket.IPPROTO_IP, _IP_RECVTTL, 1)
+                    self._kernel_matched = True
+                return sock
+        self.privileged = True
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
-            if self.bind_addr:
-                sock.bind((self.bind_addr, 0))
-            return sock
         except PermissionError as exc:
-            msg = (
-                "Raw socket requires elevated privileges. Use sudo or grant "
-                "CAP_NET_RAW to the Python interpreter."
-            )
-            raise RawSocketPermissionError(msg) from exc
+            raise SocketPermissionError(
+                "ICMP needs a ping socket (sysctl net.ipv4.ping_group_range), root or CAP_NET_RAW."
+            ) from exc
+        if sys.platform == "linux":
+            sock.setsockopt(_SOL_RAW, _ICMP_FILTER, _FILTER)
+        return sock
 
-    @contextmanager
-    def use_socket(self) -> socket.socket:
+    def _socket(self) -> socket.socket:
         if self._sock is None:
-            self._sock = self._create_socket()
-        try:
-            yield self._sock
-        finally:
-            if self._sock:
-                self._sock.close()
-            self._sock = None
+            sock = self._open()
+            if self.source is not None:
+                sock.bind((self.source, 0))
+            self._sock = sock
+        return self._sock
 
-    # ------------- Checksum -------------
+    def _echo(self, addr: str, ttl: int, timeout: float, size: int) -> Reply:
+        if not 1 <= ttl <= 255:
+            raise ValueError(f"ttl must be between 1 and 255, got {ttl}")
+        if not 0 <= size <= _MAX_PAYLOAD:
+            raise ValueError(f"size must be between 0 and {_MAX_PAYLOAD}, got {size}")
+        self._seq = (self._seq + 1) & 0xFFFF
+        seq = self._seq
+        if sys.platform == "win32":
+            if self._handle is None:
+                self._handle = _windows.open_handle()
+            found = _windows.echo(self._handle, addr, ttl, timeout, size)
+        else:
+            found = self._exchange(addr, seq, ttl, timeout, size)
+        if found is None:
+            return Reply(addr, seq)
+        src, reply_ttl, kind, code, rtt = found
+        return Reply(addr, seq, addr=src, rtt=rtt, ttl=reply_ttl, type=kind, code=code)
 
-    @staticmethod
-    def _checksum(data: bytes) -> int:
-        if len(data) % 2:
-            data += b"\x00"
-        total = sum(struct.unpack("!%dH" % (len(data) // 2), data))
-        total = (total >> 16) + (total & 0xFFFF)
-        total += total >> 16
-        return (~total) & 0xFFFF
-
-    # ------------- Construção e parsing -------------
-
-    def _build_echo_request(
-        self, seq: int, payload: bytes | None
-    ) -> tuple[bytes, ICMPPacket]:
-        # payload inclui timestamp (8 bytes) + carga extra (opcional)
-        send_ts = time.monotonic()
-        ts_bytes = struct.pack("!d", send_ts)
-        body = ts_bytes + (payload or b"")
-        header = struct.pack("!BBHHH", ICMP_ECHO_REQUEST, 0, 0, self._identifier, seq)
-        csum = self._checksum(header + body)
-        header = struct.pack(
-            "!BBHHH", ICMP_ECHO_REQUEST, 0, csum, self._identifier, seq
-        )
-        packet_bytes = header + body
-        icmp = ICMPPacket(
-            id=self._identifier,
-            type=ICMP_ECHO_REQUEST,
-            code=0,
-            checksum=csum,
-            sequence=seq,
-            payload=payload or b"",
-        )
-        return packet_bytes, icmp
-
-    def _parse_ip_icmp(self, raw: bytes, received_at: float) -> ReceivedPacket:
-        if len(raw) < 20:
-            raise ValueError("Datagrama menor que o cabeçalho mínimo de IP (20 bytes).")
-        iph = struct.unpack("!BBHHHBBH4s4s", raw[:20])
-        version_ihl = iph[0]
-        version = version_ihl >> 4
-        ihl = version_ihl & 0x0F
-        ip_header_len = ihl * 4
-        if version != 4 or ihl < 5:
-            raise ValueError("Cabeçalho IP inválido (versão ou IHL).")
-        if len(raw) < ip_header_len + 8:
-            raise ValueError("Datagrama menor que IP(IHL) + cabeçalho ICMP (8 bytes).")
-        tos = iph[1]
-        total_length = iph[2]
-        ip_id = iph[3]
-        flags_fragment = iph[4]
-        flags = flags_fragment >> 13
-        fragment_offset = flags_fragment & 0x1FFF
-        ttl = iph[5]
-        protocol = iph[6]
-        ip_checksum = iph[7]
-        src_addr = socket.inet_ntoa(iph[8])
-        dest_addr = socket.inet_ntoa(iph[9])
-
-        # Limitar ICMP ao total_length quando possível
-        icmp_end = total_length if 0 < total_length <= len(raw) else len(raw)
-        icmp_segment = raw[ip_header_len:icmp_end]
-        if len(icmp_segment) < 8:
-            raise ValueError("Segmento ICMP menor que 8 bytes.")
-
-        icmp_header = icmp_segment[:8]
-        icmp_payload = icmp_segment[8:]
-        t, c, recv_csum, pid, seq = struct.unpack("!BBHHH", icmp_header)
-
-        # Validar checksum ICMP (recalcular com campo checksum zerado)
-        zeroed = struct.pack("!BBHHH", t, c, 0, pid, seq) + icmp_payload
-        calc = self._checksum(zeroed)
-        if calc != recv_csum:
-            raise ValueError("Checksum ICMP inválido.")
-
-        ip = IPHeader(
-            id=ip_id,
-            version=version,
-            ihl=ihl,
-            tos=tos,
-            total_length=total_length,
-            flags=flags,
-            fragment_offset=fragment_offset,
-            ttl=ttl,
-            protocol=protocol,
-            checksum=ip_checksum,
-            src_addr=src_addr,
-            dest_addr=dest_addr,
-        )
-        icmp = ICMPPacket(
-            id=pid,
-            type=t,
-            code=c,
-            checksum=recv_csum,
-            sequence=seq,
-            payload=icmp_payload,
-        )
-        return ReceivedPacket(
-            ip_header=ip, icmp_packet=icmp, raw=raw, received_at=received_at
-        )
-
-    @staticmethod
-    def _extract_inner_echo_id_seq(icmp_payload: bytes) -> tuple[int, int] | None:
-        # Em mensagens de erro, o payload contém: cabeçalho IP original (IHL variável)
-        # seguido dos 8 bytes iniciais do datagrama original (cabeçalho ICMP Echo).
-        if len(icmp_payload) < 28:  # 20 (IP min) + 8 (ICMP min)
-            return None
-        # Primeiro byte do IP interno
-        inner_vihl = icmp_payload[0]
-        inner_ihl = inner_vihl & 0x0F
-        inner_ip_len = inner_ihl * 4
-        if inner_ip_len < 20 or len(icmp_payload) < inner_ip_len + 8:
-            return None
-        inner_icmp_hdr = icmp_payload[inner_ip_len : inner_ip_len + 8]
-        try:
-            inner_type, _, _, inner_id, inner_seq = struct.unpack(
-                "!BBHHH", inner_icmp_hdr
-            )
-        except struct.error:
-            return None
-        if inner_type != ICMP_ECHO_REQUEST:
-            return None
-        return inner_id, inner_seq
-
-    def _match_probe(self, ident: int, seq: int, pkt: ICMPPacket) -> bool:
-        if pkt.type == ICMP_ECHO_REPLY and pkt.id == ident and pkt.sequence == seq:
-            return True
-        if pkt.type in (
-            ICMP_TIME_EXCEEDED,
-            ICMP_DEST_UNREACHABLE,
-            ICMP_PARAMETER_PROBLEM,
-            ICMP_REDIRECT,
-        ):
-            inner = self._extract_inner_echo_id_seq(pkt.payload)
-            return inner == (ident, seq)
-        return False
-
-    # ------------- Envio/Recepção -------------
-
-    def _send(self, addr: str, ttl: int, payload: bytes | None) -> SentPacket:
-        if self._sock is None:
-            raise RuntimeError("Socket não inicializado. Use 'use_socket' primeiro.")
-        self._next_sequence = (self._next_sequence + 1) & 0xFFFF
-        raw_bytes, icmp = self._build_echo_request(self._next_sequence, payload)
-        # TTL
-        self._sock.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, ttl)
-        # Timestamp já está em payload; também registrar no SentPacket
-        ts = time.monotonic()
-        self._sock.sendto(raw_bytes, (addr, 0))
-        return SentPacket(packet=icmp, raw=raw_bytes, timestamp=ts, addr=addr, ttl=ttl)
-
-    def _receive(self, ident: int, seq: int, timeout: float) -> ReceivedPacket | None:
-        if self._sock is None:
-            raise RuntimeError("Socket não inicializado. Use 'use_socket' primeiro.")
-        deadline = time.monotonic() + timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return None
-            ready, _, _ = select.select([self._sock], [], [], remaining)
-            if not ready:
-                return None
-            recv_at = time.monotonic()
-            raw, _ = self._sock.recvfrom(65535)
+    def _exchange(
+        self, addr: str, seq: int, ttl: int, timeout: float, size: int
+    ) -> tuple[str, int | None, int, int, float] | None:
+        """Send one request on the socket and wait for its answer: (*answer, rtt in ms), or None on a timeout."""
+        sock = self._socket()
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, ttl)
+        sent_at = time.monotonic()
+        sock.sendto(build_echo(self._ident, seq, size), (addr, 0))
+        deadline = sent_at + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            sock.settimeout(remaining)
             try:
-                pkt = self._parse_ip_icmp(raw, recv_at)
-            except ValueError as exc:
-                logger.debug(f"Descartando pacote inválido: {exc}")
-                continue
-            if self._match_probe(ident, seq, pkt.icmp_packet):
-                return pkt
-
-    # ------------- Alto nível: probe/ping/traceroute -------------
+                if self._kernel_matched:
+                    answer = _recv_unprivileged(sock, addr, seq)
+                else:
+                    answer = parse_reply(sock.recv(_RECV_BUFFER), addr, self._ident, seq)
+            except TimeoutError:
+                break
+            if answer is not None:
+                return (*answer, (time.monotonic() - sent_at) * 1000)
+        return None
 
     def probe(
         self,
         target: str,
+        *,
         ttl: int | None = None,
         timeout: float | None = None,
-        payload_size: int = 0,
-        resolve_dns: bool | None = None,
-    ) -> EchoResult:
-        addr = target if self.valid_ip(target) else self.resolve_host(target)
-        do_dns = self.resolve_dns_default if resolve_dns is None else resolve_dns
-        ttl_val = ttl or self.default_ttl
-        timeout_val = timeout if timeout is not None else self.timeout
-        payload = b"\x00" * max(0, payload_size)
-
-        with self.use_socket():
-            sent = self._send(addr, ttl_val, payload)
-            rcv = self._receive(self._identifier, sent.packet.sequence, timeout_val)
-        hostname = self.reverse_dns(addr) if do_dns else None
-        request = EchoRequest(
-            addr=addr, hostname=hostname, ttl=ttl_val, sent_packet=sent
-        )
-
-        if rcv is None:
-            return EchoResult(
-                request=request,
-                reply=EchoReply(rtt=float("inf"), received_packet=None),
-                error="timeout",
-            )
-
-        # Calcular RTT em ms usando monotonic
-        rtt_ms = (rcv.received_at - sent.timestamp) * 1000.0
-
-        error_str: str | None = None
-        t = rcv.icmp_packet.type
-        c = rcv.icmp_packet.code
-        if t == ICMP_ECHO_REPLY:
-            error_str = None
-        elif t == ICMP_TIME_EXCEEDED:
-            error_str = f"time_exceeded(code={c})"
-        elif t == ICMP_DEST_UNREACHABLE:
-            error_str = f"dest_unreachable(code={c})"
-        elif t == ICMP_PARAMETER_PROBLEM:
-            error_str = f"parameter_problem(code={c})"
-        elif t == ICMP_REDIRECT:
-            error_str = f"redirect(code={c})"
-        else:
-            error_str = f"icmp_type_{t}_code_{c}"
-
-        return EchoResult(
-            request=request,
-            reply=EchoReply(rtt=rtt_ms, received_packet=rcv),
-            error=error_str,
+        size: int = 0,
+    ) -> Reply:
+        """Send one echo request and wait for its answer."""
+        return self._echo(
+            resolve(target),
+            self.ttl if ttl is None else ttl,
+            self.timeout if timeout is None else timeout,
+            size,
         )
 
     def ping(
         self,
         target: str,
         count: int = 4,
+        *,
         interval: float = 1.0,
         timeout: float | None = None,
         size: int = 0,
-        resolve_dns: bool | None = None,
-    ) -> list[EchoResult]:
-        addr = target if self.valid_ip(target) else self.resolve_host(target)
-        do_dns = self.resolve_dns_default if resolve_dns is None else resolve_dns
-        timeout_val = timeout if timeout is not None else self.timeout
-        results: list[EchoResult] = []
-
-        with self.use_socket():
-            for i in range(count):
-                start = time.monotonic()
-                sent = self._send(addr, self.default_ttl, b"\x00" * max(0, size))
-                rcv = self._receive(self._identifier, sent.packet.sequence, timeout_val)
-                hostname = self.reverse_dns(addr) if do_dns else None
-                request = EchoRequest(
-                    addr=addr, hostname=hostname, ttl=self.default_ttl, sent_packet=sent
-                )
-                if rcv is None:
-                    results.append(
-                        EchoResult(
-                            request=request,
-                            reply=EchoReply(rtt=float("inf"), received_packet=None),
-                            error="timeout",
-                        )
-                    )
-                else:
-                    rtt_ms = (rcv.received_at - sent.timestamp) * 1000.0
-                    t = rcv.icmp_packet.type
-                    c = rcv.icmp_packet.code
-                    if t == ICMP_ECHO_REPLY:
-                        err = None
-                    elif t == ICMP_TIME_EXCEEDED:
-                        err = f"time_exceeded(code={c})"
-                    elif t == ICMP_DEST_UNREACHABLE:
-                        err = f"dest_unreachable(code={c})"
-                    else:
-                        err = f"icmp_type_{t}_code_{c}"
-                    results.append(
-                        EchoResult(
-                            request=request,
-                            reply=EchoReply(rtt=rtt_ms, received_packet=rcv),
-                            error=err,
-                        )
-                    )
-                # Respeitar o intervalo entre envios
-                elapsed = time.monotonic() - start
-                sleep_left = interval - elapsed
-                if sleep_left > 0 and i != count - 1:
-                    time.sleep(sleep_left)
-        return results
+    ) -> list[Reply]:
+        """Send `count` echo requests, one every `interval` seconds."""
+        addr = resolve(target)
+        wait = self.timeout if timeout is None else timeout
+        replies: list[Reply] = []
+        for i in range(count):
+            started = time.monotonic()
+            replies.append(self._echo(addr, self.ttl, wait, size))
+            pause = interval - (time.monotonic() - started)
+            if pause > 0 and i < count - 1:
+                time.sleep(pause)
+        return replies
 
     def traceroute(
         self,
         target: str,
+        *,
         max_hops: int = 30,
         probes: int = 3,
         timeout: float | None = None,
-        resolve_dns: bool | None = None,
         size: int = 0,
-    ) -> TracerouteResult:
-        resolved = target if self.valid_ip(target) else self.resolve_host(target)
-        do_dns = self.resolve_dns_default if resolve_dns is None else resolve_dns
-        timeout_val = timeout if timeout is not None else self.timeout
-
-        hops: list[TracerouteEntry] = []
-        reached = False
-
-        with self.use_socket():
-            for ttl in range(1, max_hops + 1):
-                per_hop_replies: list[EchoReply] = []
-                hop_addr: str | None = None
-                hop_host: str | None = None
-
-                for _ in range(probes):
-                    sent = self._send(resolved, ttl, b"\x00" * max(0, size))
-                    rcv = self._receive(
-                        self._identifier, sent.packet.sequence, timeout_val
-                    )
-                    if rcv is None:
-                        per_hop_replies.append(
-                            EchoReply(rtt=float("inf"), received_packet=None)
-                        )
-                        continue
-
-                    rtt_ms = (rcv.received_at - sent.timestamp) * 1000.0
-                    per_hop_replies.append(EchoReply(rtt=rtt_ms, received_packet=rcv))
-                    # Fixar endereço do roteador deste hop
-                    if hop_addr is None:
-                        hop_addr = rcv.ip_header.src_addr
-                        hop_host = self.reverse_dns(hop_addr) if do_dns else None
-                    # Verificar se destino foi alcançado
-                    if (
-                        rcv.icmp_packet.type == ICMP_ECHO_REPLY
-                        and rcv.ip_header.src_addr == resolved
-                    ):
-                        reached = True
-
-                hops.append(
-                    TracerouteEntry(
-                        ttl=ttl,
-                        probes=per_hop_replies,
-                        addr=hop_addr,
-                        hostname=hop_host,
-                    )
-                )
-                if reached:
-                    break
-
-        return TracerouteResult(target=target, resolved=resolved, hops=hops)
+        resolve_dns: bool = False,
+    ) -> list[Hop]:
+        """Probe each TTL from 1 up, stopping where the target answers or is reported unreachable."""
+        addr = resolve(target)
+        wait = self.timeout if timeout is None else timeout
+        hops: list[Hop] = []
+        for ttl in range(1, max_hops + 1):
+            replies = tuple(self._echo(addr, ttl, wait, size) for _ in range(probes))
+            hop = Hop(ttl, replies)
+            if resolve_dns and hop.addr is not None:
+                hop = Hop(ttl, replies, reverse_dns(hop.addr))
+            hops.append(hop)
+            if any(r.type in (ECHO_REPLY, DEST_UNREACHABLE) for r in replies):
+                break
+        return hops
 
 
-class AsyncClient(Client):
-    # Placeholder para futura implementação assíncrona
-    pass
+def probe(target: str, *, ttl: int = 64, timeout: float = 1.0, size: int = 0) -> Reply:
+    """Send one echo request on a socket opened for this call."""
+    with Client(timeout, ttl) as client:
+        return client.probe(target, size=size)
+
+
+def ping(
+    target: str,
+    count: int = 4,
+    *,
+    interval: float = 1.0,
+    timeout: float = 1.0,
+    size: int = 0,
+) -> list[Reply]:
+    """Ping on a socket opened for this call."""
+    with Client(timeout) as client:
+        return client.ping(target, count, interval=interval, size=size)
+
+
+def traceroute(
+    target: str,
+    *,
+    max_hops: int = 30,
+    probes: int = 3,
+    timeout: float = 1.0,
+    size: int = 0,
+    resolve_dns: bool = False,
+) -> list[Hop]:
+    """Traceroute on a socket opened for this call."""
+    with Client(timeout) as client:
+        return client.traceroute(target, max_hops=max_hops, probes=probes, size=size, resolve_dns=resolve_dns)

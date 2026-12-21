@@ -1,12 +1,10 @@
 from icmpx import Client
-from rich import print
 
 
-def main():
+def main() -> None:
     with Client() as client:
-        echo = client.ping("8.8.8.8", count=3)
-        for echo in echo:
-            print(str(echo))
+        for reply in client.ping("1.1.1.1", count=3):
+            print(reply)
 
 
 if __name__ == "__main__":
