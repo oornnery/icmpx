@@ -10,7 +10,8 @@ All notable changes to this project will be documented in this file.
   settings and themes, live latency charts, look settings, and reports of a run saved as `.txt` and `.svg`.
 - Desktop UI: command palette (`Ctrl+K`), shortcuts, a settings page, and light, dark and system themes.
 - Settings in both UIs: probe timeout, payload size, ping interval, traceroute hops and probes, hostname lookup.
-- README: commands through `uvx`, screenshots and key tables.
+- README: badges, commands through `uvx`, screenshots in dark and light themes, key tables, and an examples
+  section with the new `examples/monitor.py`.
 
 ### Changed
 

@@ -1,9 +1,18 @@
 # icmpx
 
+[![PyPI](https://img.shields.io/pypi/v/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Python](https://img.shields.io/pypi/pyversions/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Downloads](https://img.shields.io/pypi/dm/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Total downloads](https://static.pepy.tech/badge/icmpx)](https://pepy.tech/project/icmpx)
+[![Tests](https://github.com/oornnery/icmpx/actions/workflows/test.yml/badge.svg)](https://github.com/oornnery/icmpx/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/pypi/l/icmpx.svg)](LICENSE)
+
 ICMP ping and traceroute for Python on Linux, Windows and macOS. Plain functions for scripts, a `Client`
 for loops, and a command line with a terminal UI and a desktop UI.
 
-![The desktop UI on the Ping page](docs/gui.png)
+![The desktop UI in the dark theme, after a ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui.png)
+
+![The terminal UI after a ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui.svg)
 
 ## Run without installing
 
@@ -84,8 +93,6 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 
 ## Terminal UI
 
-![The terminal UI after a ping](docs/tui.svg)
-
 Four tabs (Ping, Multi-ping, Traceroute, MTR) with live charts, a command palette, a theme picker,
 settings and reports. Built on [tuitela](https://pypi.org/project/tuitela/).
 
@@ -116,6 +123,35 @@ settings page. Built on [ardor](https://pypi.org/project/pyardor/).
 | `,`              | settings                            |
 
 Settings and theme last for the session in both UIs.
+
+## Screenshots
+
+Dark is the default look of both UIs; every screenshot here comes from real pings to `1.1.1.1`.
+
+| Desktop, light theme                                                                                       | Desktop, settings                                                                                        |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| ![Desktop UI in the light theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-light.png) | ![Desktop UI settings page](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-settings.png) |
+
+| Terminal, `catppuccin-latte` (light)                                                                      | Terminal, `gruvbox`                                                                                             |
+| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| ![Terminal UI in a light theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui-light.svg) | ![Terminal UI in the gruvbox theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui-gruvbox.svg) |
+
+The terminal UI ships 13 themes (`ctrl+t`): tokyo-night, catppuccin-mocha, gruvbox, nord, light, rose-pine,
+dracula, kanagawa, everforest, solarized-dark, solarized-light, catppuccin-latte and one-dark.
+
+## Examples
+
+Runnable scripts in [`examples/`](examples):
+
+| Script                                    | What it shows                                            |
+| ----------------------------------------- | -------------------------------------------------------- |
+| [`ping.py`](examples/ping.py)             | `Client.ping` and printing each `Reply`                  |
+| [`traceroute.py`](examples/traceroute.py) | `Client.traceroute` and printing each `Hop`              |
+| [`monitor.py`](examples/monitor.py)       | several hosts in a loop, with `Stats` per host on Ctrl+C |
+
+```bash
+uv run python examples/monitor.py 1.1.1.1 8.8.8.8
+```
 
 ## Permissions
 
