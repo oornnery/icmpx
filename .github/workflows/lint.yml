@@ -1,0 +1,21 @@
+name: lint
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install
+        run: uv sync --locked --extra desktop
+      - name: Format and lint
+        run: uv run task lint
+      - name: Types
+        run: uv run task type
+      - name: Security
+        run: uv run task sec
