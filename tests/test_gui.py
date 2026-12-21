@@ -3,6 +3,7 @@
 import socket
 import time
 from collections.abc import Callable, Iterator
+from typing import ClassVar
 
 import pytest
 
@@ -10,23 +11,22 @@ pytest.importorskip("ardor")
 
 from ardor.testing import Tester
 
-from icmpx import (
-    Hop,
-    Reply,
-    Stats,
-    gui,
-)
+from icmpx import Hop, Reply, Stats, gui
+from icmpx.gui import jobs, state
 
 WAIT_S = 5.0
 HOPS = ("10.0.0.1", None, "192.0.2.9")  # the middle router never answers
-PROBE_S = 0.05  # silent_probe: a full trace would take MAX_HOPS * TRACE_PROBES * PROBE_S = 4.5 s
+PROBE_S = 0.05  # silent_probe: a full trace would take max_hops * trace_probes * PROBE_S = 4.5 s
 
 
 class FakeClient:
     """Answers every echo at once; the last hop of a traceroute is the target."""
 
-    def __init__(self, *_: object, **__: object) -> None:
+    used: ClassVar[list[tuple[float, int]]] = []  # (timeout, size) of every probe
+
+    def __init__(self, timeout: float = 1.0, **_: object) -> None:
         self.seq = 0
+        self.timeout = timeout
 
     def __enter__(self) -> "FakeClient":
         return self
@@ -34,7 +34,8 @@ class FakeClient:
     def __exit__(self, *_: object) -> None:
         pass
 
-    def probe(self, target: str, *, ttl: int | None = None, **_: object) -> Reply:
+    def probe(self, target: str, *, ttl: int | None = None, size: int = 0, **_: object) -> Reply:
+        FakeClient.used.append((self.timeout, size))
         if ttl is not None:
             return _hop_reply(target, ttl)
         self.seq += 1
@@ -64,10 +65,11 @@ def _resolve(host: str) -> str:
 
 @pytest.fixture
 def tester(monkeypatch: pytest.MonkeyPatch) -> Iterator[Tester[gui.Icmp]]:
-    monkeypatch.setattr(gui, "Client", FakeClient)
-    monkeypatch.setattr(gui, "resolve", _resolve)
-    monkeypatch.setattr(gui, "reverse_dns", lambda addr: f"name-{addr}")
-    monkeypatch.setattr(gui, "ROUND_S", 0.01)
+    monkeypatch.setattr(jobs, "Client", FakeClient)
+    monkeypatch.setattr(jobs, "resolve", _resolve)
+    monkeypatch.setattr(jobs, "reverse_dns", lambda addr: f"name-{addr}")
+    monkeypatch.setattr(jobs, "ROUND_S", 0.01)
+    monkeypatch.setattr(FakeClient, "used", [])
     t = Tester(gui.build_app(gui.Icmp(ping_interval=0.01)))
     yield t
     t.close()
@@ -110,7 +112,7 @@ def test_stop_stops_the_ping(tester: Tester[gui.Icmp]) -> None:
 
 
 def test_ping_keeps_a_capped_history(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(gui, "MAX_REPLIES", 5)
+    monkeypatch.setattr(state, "MAX_REPLIES", 5)
     press(tester, "ping-host-start")
     wait_for(tester, lambda s: s.ping_stats is not None and s.ping_stats.sent > 8)
     tester.click("ping-host-stop")
@@ -150,8 +152,8 @@ def test_stop_ends_a_trace_within_a_hop(tester: Tester[gui.Icmp], monkeypatch: p
     wait_for(tester, lambda s: bool(s.hops))  # the table fills hop by hop
     started = time.monotonic()
     tester.click("trace-host-stop")  # settles: the background job has ended
-    assert time.monotonic() - started < gui.TRACE_PROBES * PROBE_S * 3
-    assert len(tester.state.hops) < gui.MAX_HOPS
+    assert time.monotonic() - started < tester.state.trace_probes * PROBE_S * 3
+    assert len(tester.state.hops) < tester.state.max_hops
     assert not tester.session.tasks
 
 
@@ -180,3 +182,54 @@ def test_closing_cancels_running_jobs(tester: Tester[gui.Icmp]) -> None:
     wait_for(tester, lambda s: bool(s.replies))
     assert tester.try_close()
     assert not tester.session.tasks
+
+
+def test_a_palette_command_starts_a_tool(tester: Tester[gui.Icmp]) -> None:
+    tester.send("palette", "item:toggle-trace")  # the trace ends by itself, so waiting for it is fine
+    assert tester.page == "trace"
+    assert [h.addr for h in tester.state.hops] == list(HOPS)
+
+
+def test_shortcuts_switch_page_and_run_the_current_tool(tester: Tester[gui.Icmp]) -> None:
+    tester.press("3")
+    assert tester.page == "trace"
+    tester.press("s")
+    assert len(tester.state.hops) == len(HOPS)
+    tester.press(",")
+    assert tester.page == "settings"
+
+
+def test_a_tool_uses_the_settings(tester: Tester[gui.Icmp]) -> None:
+    tester.navigate("settings")
+    tester.change("timeout", 2.5)
+    tester.change("size", 64)
+    tester.change("probes-per-hop", 1)
+    tester.change("resolve", False)
+    tester.send("palette", "item:toggle-trace")
+    assert set(FakeClient.used) == {(2.5, 64)}
+    assert len(FakeClient.used) == len(HOPS)  # one probe per hop
+    assert tester.state.hops[0].hostname is None
+
+
+def test_settings_stay_in_range(tester: Tester[gui.Icmp]) -> None:
+    tester.navigate("settings")
+    tester.change("max-hops", 500)
+    tester.change("timeout", 0)
+    tester.change("size", 70000)
+    assert (tester.state.max_hops, tester.state.timeout, tester.state.size) == (255, 0.1, 65499)
+
+
+def test_the_theme_setting_changes_the_theme(tester: Tester[gui.Icmp]) -> None:
+    assert tester.session.theme == "system"
+    tester.navigate("settings")
+    tester.change("theme", "dark")
+    assert (tester.state.theme, tester.session.theme) == ("dark", "dark")
+    tester.change("theme", "neon")  # not an option: ignored
+    assert tester.state.theme == "dark"
+    tester.send("palette", "item:theme")
+    assert tester.session.theme == "light"
+
+
+def test_the_header_toggle_records_the_theme(tester: Tester[gui.Icmp]) -> None:
+    tester.change("theme-toggle", "dark")
+    assert (tester.state.theme, tester.session.theme) == ("dark", "dark")
