@@ -1,11 +1,10 @@
 from icmpx import Client
-from rich import print
 
 
-def main():
+def main() -> None:
     with Client() as client:
-        tr = client.traceroute("8.8.8.8", resolve_dns=True)
-        print(str(tr))
+        for hop in client.traceroute("1.1.1.1", resolve_dns=True):
+            print(hop)
 
 
 if __name__ == "__main__":

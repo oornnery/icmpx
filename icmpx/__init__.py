@@ -1,28 +1,18 @@
-from ._client import Client
-from ._models import (
-    EchoReply,
-    EchoRequest,
-    EchoResult,
-    ICMPPacket,
-    IPHeader,
-    ReceivedPacket,
-    SentPacket,
-    TracerouteEntry,
-    TracerouteResult,
-)
+"""ICMP ping and traceroute for Linux, Windows and macOS."""
 
-from ._exceptions import RawSocketPermissionError
+from ._client import Client, ping, probe, resolve, reverse_dns, traceroute
+from ._exceptions import SocketPermissionError
+from ._models import Hop, Reply, Stats
 
 __all__ = [
     "Client",
-    "EchoReply",
-    "EchoRequest",
-    "EchoResult",
-    "ICMPPacket",
-    "IPHeader",
-    "ReceivedPacket",
-    "SentPacket",
-    "TracerouteEntry",
-    "TracerouteResult",
-    "RawSocketPermissionError",
+    "Hop",
+    "Reply",
+    "SocketPermissionError",
+    "Stats",
+    "ping",
+    "probe",
+    "resolve",
+    "reverse_dns",
+    "traceroute",
 ]

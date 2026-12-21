@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - 2026-12-21
+
+### Changed
+
+- Rewritten API (breaking): `ping`, `traceroute` and `probe` return `Reply`, `Hop` and `Stats` objects.
+- No root needed on Linux: unprivileged ping sockets first, raw socket as fallback. `Client(privileged=True)` forces raw.
+- `icmpx` opens the terminal UI by default; the TUI is built on tuitela.
+- The package is typed (`py.typed`) and built with setuptools 77+, using an SPDX license expression.
+- Dependencies: only `tuitela`.
+- `RawSocketPermissionError` is now `SocketPermissionError`.
+
+### Added
+
+- `icmpx.ping`, `icmpx.traceroute`, `icmpx.probe` and `Client` as the public API, with `resolve` and `reverse_dns`.
+- `Client` as a context manager that keeps one socket open.
+- `icmpx gui`: desktop UI built on ardor, installed with `pip install 'icmpx[desktop]'` on Python 3.14+.
+- Windows (system ICMP API, no administrator) and macOS (unprivileged ICMP socket) support.
+- CI: lint, tests on Python 3.11 to 3.14 on Linux and Windows and 3.14 on macOS, and PyPI publishing by trusted publishing on `v*` tags.
+
+### Removed
+
+- `EchoResult`, `EchoRequest`, `EchoReply`, `ICMPPacket`, `IPHeader`, `SentPacket`, `ReceivedPacket`.
+- `TracerouteResult`, `TracerouteEntry`, `AsyncClient`, `Client.use_socket`.
+- `icmpx --bootstrap-cap`, and the Rich and Textual dependencies.
+- The Textual demos (`examples/mtr.py`, `examples/multiping.py`) and their screenshots in `docs/`.
+
+See the migration table in the README.
+
 ## [0.1.6] - 2025-10-15
 
 ### What's New

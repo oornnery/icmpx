@@ -1,183 +1,134 @@
 # icmpx
 
-Uma biblioteca Python para criar diagnósticos ICMP com sockets *raw*. A API atual privilegia blocos reutilizáveis em vez de empacotar ferramentas do sistema, permitindo compor pings, *probes* e rotas diretamente em Python.
+Ping e traceroute ICMP para Python no Linux, Windows e macOS. Funções simples para scripts, um `Client`
+para laços de medição, e uma linha de comando com interface de terminal e interface desktop.
 
-## Recursos
+Este documento é a versão em português. A versão em inglês está em [README.md](README.md).
 
-- `Client` com *context manager* para abrir e fechar o socket ICMP com segurança
-- `probe()` para medir um hop específico, `ping()` para séries de amostras e `traceroute()` para descobrir rotas
-- Dataclasses ricas (`EchoResult`, `TracerouteResult`, `ReceivedPacket` e outras) prontas para pós-processamento
-- *Reverse DNS* opcional por requisição
-- Exceção `RawSocketPermissionError` com instruções de privilégio quando o socket não pode ser criado
+![A interface desktop na página Ping](docs/gui.png)
 
-## Pré-requisitos
-
-- Python 3.11–3.14 (prefira 3.14 quando disponível; veja `pyproject.toml`)
-- Ambiente Linux com permissão para abrir sockets ICMP *raw*
-
-Conceda a permissão ao interpretador uma única vez (o utilitário funciona tanto com `uvx` quanto dentro do venv e inicia a demo após validar a permissão):
+## Instalação
 
 ```bash
-uvx icmpx --bootstrap-cap
+pip install icmpx
 ```
 
-Se preferir aplicar manualmente:
+A interface desktop precisa de Python 3.14 ou mais novo e do extra `desktop`:
 
 ```bash
-sudo setcap cap_net_raw+ep "$(realpath $(which python))"
+pip install 'icmpx[desktop]'
 ```
+
+Requer Python 3.11 ou mais novo.
 
 ## Início rápido
 
-Clone o repositório e configure o ambiente com `uv`:
-
-```bash
-git clone https://github.com/oornnery/icmpx.git
-cd icmpx
-uv python install 3.14  # opcional; pule se o uv não conseguir baixar
-uv venv --python 3.14   # remova --python para deixar o uv escolher outro 3.11+
-uv sync
-uv pip install .
-uv run icmpx --bootstrap-cap  # aplica o CAP_NET_RAW e inicia a demo assim que verificar
-```
-
-Depois de conceder `CAP_NET_RAW`, execute qualquer script de exemplo:
-
-```bash
-uv run examples/ping.py
-```
-
-Ou explore o traceroute:
-
-```bash
-uv run examples/traceroute.py
-```
-
-## Exemplos de uso
-
-### Loop de ping básico
+Três funções. Cada uma abre o próprio socket e o fecha ao retornar.
 
 ```python
-from icmpx import Client
+import icmpx
 
-with Client(timeout=1.5) as client:
-    resultados = client.ping("8.8.8.8", count=3)
-    for resultado in resultados:
-        if resultado.error:
-            print(f"{resultado.request.addr}: {resultado.error}")
-        else:
-            print(
-                f"resposta de {resultado.reply.received_packet.ip_header.src_addr} "
-                f"em {resultado.reply.rtt:.2f} ms"
-            )
+for reply in icmpx.ping("1.1.1.1", count=3):
+    print(reply)
+
+for hop in icmpx.traceroute("1.1.1.1"):
+    print(hop)
+
+reply = icmpx.probe("1.1.1.1")
+print(reply.rtt, reply.error)
 ```
 
-Cada `EchoResult` carrega a requisição original, um `EchoReply` com o RTT medido e eventuais erros ICMP recebidos.
-
-### Fluxo de traceroute
+Para várias chamadas, use `Client`. Ele mantém um socket aberto até o fim do bloco `with`:
 
 ```python
-from icmpx import Client
+from icmpx import Client, Stats
 
-with Client(resolve_dns_default=True) as client:
-    trace = client.traceroute("1.1.1.1", probes=2)
-    for hop in trace.hops:
-        addr = hop.addr or "?"
-        host = hop.hostname or "?"
-        rtts = [
-            f"{probe.rtt:.2f} ms" if probe.rtt != float("inf") else "timeout"
-            for probe in hop.probes
-        ]
-        print(f"{hop.ttl:>2}: {addr:<16} {host:<32} {' '.join(rtts)}")
+with Client(timeout=2.0) as client:
+    stats = Stats()
+    for reply in client.ping("8.8.8.8", count=5, interval=0.5):
+        stats = stats.add(reply)
+    print(stats)
 ```
 
-`Client.traceroute()` retorna um `TracerouteResult` com metadados por hop, incluindo *reverse DNS* opcional e todos os RTTs coletados.
+## Resultados
 
-### Loop MTR em tempo real
+| Tipo    | Campos principais                                                             |
+| ------- | ----------------------------------------------------------------------------- |
+| `Reply` | `target`, `addr`, `rtt` (ms, `None` em timeout), `ttl`, `type`, `ok`, `error` |
+| `Hop`   | `ttl`, `replies`, `addr`, `hostname` (com `resolve_dns=True`)                 |
+| `Stats` | `sent`, `received`, `loss` (%), `min`, `avg`, `max`, `stdev`; `add(reply)`    |
+
+`resolve(host)` devolve o endereço IPv4 de um host. `reverse_dns(addr)` devolve um nome ou `None`.
+
+## Linha de comando
 
 ```bash
-uv run examples/mtr.py 1.1.1.1 -c 10 -i 0.5
+icmpx                          # interface de terminal (o padrão)
+icmpx tui                      # interface de terminal
+icmpx gui                      # interface desktop (precisa de icmpx[desktop])
+icmpx ping HOST [-c 4] [-i 1.0] [-s 0] [-W 1.0]
+icmpx trace HOST [-m 30] [-n] [-W 1.0]
 ```
 
-O script atualiza uma tabela Rich com perda de pacotes e métricas de RTT por hop a cada ciclo configurado.
+`-c` número de pings, `-i` segundos entre pings, `-s` bytes de carga útil, `-W` timeout em
+segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS reverso.
+
+A interface de terminal é feita com [tuitela](https://pypi.org/project/tuitela/). A interface
+desktop é feita com [ardor](https://pypi.org/project/pyardor/).
+
+## Permissões
+
+O **Windows** usa a API ICMP do sistema: não precisa de administrador. O **macOS** usa o socket
+ICMP sem privilégio: não precisa de root. O **Linux** não precisa de root na maioria dos sistemas.
+Ele tenta, nesta ordem:
+
+1. **Ping socket sem privilégio.** Permitido quando o seu grupo está em `net.ipv4.ping_group_range`:
+
+   ```bash
+   sysctl net.ipv4.ping_group_range            # verificar
+   sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+   ```
+
+   Coloque a linha em `/etc/sysctl.d/` para manter a configuração após reiniciar.
+
+2. **Raw socket.** Usado quando a primeira opção está fechada. Precisa de root ou de `CAP_NET_RAW`.
+   Prefira o sysctl acima: `setcap` no interpretador Python dá raw sockets a todo script
+   que esse interpretador rodar.
+
+Se nenhuma das duas funcionar, a biblioteca levanta `SocketPermissionError`.
+`Client(privileged=True)` pula o ping socket e usa sempre raw socket.
+
+## Desenvolvimento
 
 ```bash
-(icmpx) ➜  icmpx git:(main) ✗ uv run examples/mtr.py 8.8.8.8 -c 100
-Found existing alias for "uv run". You should use: "uvr"
-                                                                                       MTR to 8.8.8.8
-┌─────────┬─────────────────────────────┬──────────────────────────────────────────────────────────────┬──────────┬──────────┬──────────────┬────────────┬───────────┬──────────┬──────────┐
-│     Hop │ Address                     │ Hostname                                                     │     Sent │     Recv │       Loss % │       Last │       Avg │     Best │    Worst │
-├─────────┼─────────────────────────────┼──────────────────────────────────────────────────────────────┼──────────┼──────────┼──────────────┼────────────┼───────────┼──────────┼──────────┤
-│       1 │ 172.19.112.1                │ _gateway                                                     │      100 │      100 │          0.0 │       0.69 │      0.53 │     0.30 │     5.53 │
-│       2 │ 192.168.15.1                │ menuvivofibra                                                │      100 │      100 │          0.0 │       3.52 │      5.46 │     3.07 │    37.70 │
-│       3 │ 189.97.117.7                │ ip-189-97-117-7.user.vivozap.com.br                          │      100 │      100 │          0.0 │       7.77 │      9.46 │     5.46 │    30.08 │
-│       4 │ 201.1.228.105               │ 201-1-228-105.dsl.telesp.net.br                              │      100 │      100 │          0.0 │       9.13 │      9.58 │     4.53 │    28.16 │
-│       5 │ 187.100.196.140             │ 187-100-196-140.dsl.telesp.net.br                            │      100 │       72 │         28.0 │      13.78 │     11.10 │     4.97 │    41.67 │
-│       6 │ ?                           │                                                              │      100 │        0 │        100.0 │          - │         - │        - │        - │
-│       7 │ 72.14.220.222               │                                                              │      100 │      100 │          0.0 │       7.78 │     11.94 │     5.76 │    46.18 │
-│       8 │ 172.253.69.243              │                                                              │      100 │      100 │          0.0 │      10.51 │     11.85 │     7.07 │    29.55 │
-│       9 │ 108.170.248.215             │                                                              │      100 │      100 │          0.0 │      12.49 │     10.69 │     5.80 │    30.14 │
-│      10 │ 8.8.8.8                     │ dns.google                                                   │      100 │      100 │          0.0 │       9.79 │     10.79 │     5.82 │    42.93 │
-└─────────┴─────────────────────────────┴──────────────────────────────────────────────────────────────┴──────────┴──────────┴──────────────┴────────────┴───────────┴──────────┴──────────┘
+uv sync                  # instala as dependências, inclusive o grupo dev
+uv sync --extra desktop  # também instala a interface desktop (Python 3.14)
+uv run task check        # formatação, lint, markdown, tipos, segurança e testes
+uv run task fmt          # aplica formatação e correções
+uv run pytest            # só os testes
+uv build                 # sdist e wheel em dist/
 ```
 
-### TUI interativa
+## Migração da 0.1
 
-Inicie a interface Textual para acessar múltiplos diagnósticos no mesmo lugar:
+A 0.2 substitui os objetos da 0.1. Nada da 0.1 foi mantido como alias.
 
-```bash
-uv run icmpx
-```
+| 0.1                                                                                                     | 0.2                                              |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `client.ping()` devolve `EchoResult`                                                                    | devolve `list[Reply]`                            |
+| `result.reply.rtt`                                                                                      | `reply.rtt` (`None` em timeout; antes era `inf`) |
+| `result.request.addr`                                                                                   | `reply.target`                                   |
+| `result.reply.received_packet.ip_header.src_addr`                                                       | `reply.addr`                                     |
+| `result.error`                                                                                          | `reply.error`                                    |
+| `client.traceroute()` devolve `TracerouteResult`                                                        | devolve `list[Hop]`                              |
+| `hop.probes`                                                                                            | `hop.replies`                                    |
+| `Client(resolve_dns_default=True)`                                                                      | `client.traceroute(host, resolve_dns=True)`      |
+| `AsyncClient`                                                                                           | removido; chame `Client` a partir de uma thread  |
+| `Client.use_socket`                                                                                     | removido                                         |
+| `EchoRequest`, `EchoReply`, `ICMPPacket`, `IPHeader`, `SentPacket`, `ReceivedPacket`, `TracerouteEntry` | removidos; veja `Reply` e `Hop`                  |
+| `icmpx --bootstrap-cap`                                                                                 | removido; veja [Permissões](#permissões)         |
+| `examples/mtr.py`, `examples/multiping.py`                                                              | removidos; use `icmpx tui` ou `icmpx gui`        |
 
-Ou execute sem clonar o repositório usando `uvx`:
+## Licença
 
-```bash
-uvx icmpx
-```
-
-Use `q` (ou os controles do terminal) para encerrar quando quiser. Todas as visões dependem de sockets ICMP *raw*, então garanta o `CAP_NET_RAW` antes de abrir a TUI.
-
-A interface oferece visões específicas para:
-
-- `Ping`: execução contínua com botão `Stop`, resumo ao vivo de RTT/perda e configuração de TTL/timeout.
-- `MultiPing`: lotes de destinos com estatísticas agregadas sempre visíveis abaixo da tabela de respostas.
-- `Traceroute`: descoberta de hops com *reverse DNS* opcional e RTT detalhado por *probe* após a execução.
-- `MTR`: ciclos sucessivos que atualizam as métricas de cada hop até ser interrompido, similar ao `mtr` tradicional.
-
-Dicas:
-
-- Navegue entre as visões pelos botões da barra lateral sem reiniciar a sessão.
-- Mensagens de validação e erros de permissão aparecem como notificações na parte inferior da tela.
-- Ajuste o timeout para valores maiores se notar perda acentuada de pacotes durante os testes.
-
-#### Pré-visualização da TUI
-
-![Visão de Ping](docs/ping_tui.png)
-
-![Visão de MultiPing](docs/multiping_tui.png)
-
-![Visão de Traceroute](docs/traceroute_tui.png)
-
-![Visão de MTR](docs/mtr_tui.png)
-
-## Scripts de exemplo
-
-- `examples/ping.py` — caminho mais curto para enviar múltiplos echos ICMP
-- `examples/traceroute.py` — descoberta hop a hop usando a API da biblioteca
-- `icmpx/demo.py` — TUI em Textual com visões de Ping, MultiPing, Traceroute e MTR (execute com `uv run icmpx` ou `uvx icmpx`)
-- `examples/mtr.py` — tabela dinâmica com Rich que imita o fluxo do `mtr`
-
-Copie esses scripts como ponto de partida ou integre o `Client` diretamente em serviços existentes.
-
-## Tratamento de erros
-
-Se o interpretador não conseguir criar o socket *raw*, o `Client` lança `RawSocketPermissionError` com orientações sobre `CAP_NET_RAW`. Os timeouts aparecem como `EchoResult.error == "timeout"`, enquanto respostas ICMP preservam seus códigos para diagnóstico detalhado.
-
-## Próximos passos
-
-- Suporte a IPv6
-- Multiping com agregação para múltiplos destinos
-- Cliente compatível com `asyncio`
-- Novos exemplos e documentação narrativa
-
-Contribuições são bem-vindas — abra uma issue com sua necessidade ou ideia.
+MIT. Veja [LICENSE](LICENSE).

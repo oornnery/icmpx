@@ -1,40 +1,34 @@
 [project]
 name = "icmpx"
-version = "0.1.6"
+version = "0.2.0"
 description = "A simple ICMP library for Python"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = [
-    "rich>=14.2.0",
-    "textual>=6.2.1",
-]
-
+dependencies = ["tuitela>=0.3.2"]
 authors = [
     {name = "oornnery"}
 ]
 license = "MIT"
-keywords = ["icmp", "ping", "traceroute", "networking", "asyncio", "textual", "rich"]
+keywords = ["icmp", "ping", "traceroute", "networking", "tui", "desktop"]
 classifiers = [
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "Operating System :: OS Independent",
-    "Topic :: System :: Networking",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Topic :: System :: Networking",
+    "Typing :: Typed",
 ]
-[dependency-groups]
-dev = [
-    "textual-dev>=1.8.0",
-    "pre-commit>=4.3.0",
-    "pytest>=8.4.2",
-    "pytest-asyncio>=1.2.0",
-    "pytest-cov>=7.0.0",
-    "ruff>=0.14.0",
-    "taskipy>=1.14.1",
-    "ty>=0.0.1a22",
-]
+
+[project.optional-dependencies]
+# pyardor needs Python 3.14 (t-strings); its qt extra gives Linux a window without WebKitGTK.
+desktop = ["pyardor[qt]>=0.0.39; python_version >= '3.14'"]
+
+[project.scripts]
+icmpx = "icmpx.__main__:main"
 
 [project.urls]
 "Changelog" = "https://github.com/oornnery/icmpx/blob/main/CHANGELOG.md"
@@ -42,24 +36,84 @@ dev = [
 "Tracker" = "https://github.com/oornnery/icmpx/issues"
 
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
+[tool.setuptools]
+packages = ["icmpx"]
+
 [tool.setuptools.package-data]
-icmpx = ["style.tcss"]
+icmpx = ["py.typed"]
 
-[project.scripts]
-icmpx = "icmpx.__main__:main"
+[dependency-groups]
+dev = [
+    "bandit>=1.8",
+    "pip-audit>=2.7",
+    "pytest>=9.0.3",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.14.0",
+    "rumdl>=0.4",
+    "taskipy>=1.14.1",
+    "ty>=0.0.26",
+]
 
-[[tool.uv.index]]
-name = "pypi"
-url = "https://pypi.org/simple"
-publish-url = "https://upload.pypi.org/legacy/"
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["."]
 
-[[tool.uv.index]]
-name = "testpypi"
-url = "https://test.pypi.org/simple/"
-publish-url = "https://test.pypi.org/legacy/"
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",  # pycodestyle, pyflakes
+    "I",            # import order
+    "UP",           # modern syntax
+    "B", "SIM",     # likely bugs, needless branches
+    "RUF", "C4",    # ruff's own, comprehensions
+    "N",            # naming
+    "PT",           # pytest style
+    "TC", "TID",    # typing-only imports, tidy imports
+    "PTH",          # pathlib over os.path
+    "PERF",         # small performance wins
+    "LOG", "G",     # logging
+    "S",            # security, with bandit
+    "C90",          # complexity (mccabe)
+]
 
-[tool.uv.sources]
-icmpx = { workspace = true }
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]    # assert is what a test is for
+"**/__init__.py" = ["F401"]   # re-exports
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ty.rules]
+all = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers", "--tb=short"]
+
+[tool.coverage.run]
+source = ["icmpx"]
+branch = true
+
+[tool.rumdl]
+disable = ["MD013", "MD033"]   # line length, inline HTML
+
+[tool.rumdl.MD060]
+enabled = true
+style = "aligned"              # table columns padded to line up
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]
+
+[tool.taskipy.tasks]
+fmt = "ruff format . && ruff check . --fix && rumdl fmt ."
+lint = "ruff format --check . && ruff check . && rumdl check ."
+type = "ty check"
+sec = "bandit -q -r icmpx && pip-audit"
+test = "pytest"
+check = "task lint && task type && task sec && task test"
