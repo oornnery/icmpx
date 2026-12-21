@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] - 2026-12-21
+
+### Added
+
+- Terminal UI: keyboard shortcuts for every action, a dedicated stop key, a command palette, dialogs for keys,
+  settings and themes, live latency charts, look settings, and reports of a run saved as `.txt` and `.svg`.
+- Desktop UI: command palette (`Ctrl+K`), shortcuts, a settings page, and light, dark and system themes.
+- Settings in both UIs: probe timeout, payload size, ping interval, traceroute hops and probes, hostname lookup.
+- README: commands through `uvx`, screenshots and key tables.
+
+### Changed
+
+- `icmpx.tui` and `icmpx.gui` are packages.
+
 ## [0.2.0] - 2026-12-21
 
 ### Changed

@@ -7,6 +7,17 @@ Este documento é a versão em português. A versão em inglês está em [README
 
 ![A interface desktop na página Ping](docs/gui.png)
 
+## Rodar sem instalar
+
+Com o [uv](https://docs.astral.sh/uv/), todos os comandos rodam direto do PyPI:
+
+```bash
+uvx icmpx                                            # interface de terminal
+uvx icmpx ping 1.1.1.1 -c 4
+uvx icmpx trace 1.1.1.1
+uvx --python 3.14 --from 'icmpx[desktop]' icmpx gui  # interface desktop
+```
+
 ## Instalação
 
 ```bash
@@ -73,8 +84,40 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 `-c` número de pings, `-i` segundos entre pings, `-s` bytes de carga útil, `-W` timeout em
 segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS reverso.
 
-A interface de terminal é feita com [tuitela](https://pypi.org/project/tuitela/). A interface
-desktop é feita com [ardor](https://pypi.org/project/pyardor/).
+## Interface de terminal
+
+![A interface de terminal depois de um ping](docs/tui.svg)
+
+Quatro abas (Ping, Multi-ping, Traceroute, MTR) com gráficos ao vivo, paleta de comandos, seletor de
+temas, configurações e relatórios. Feita com [tuitela](https://pypi.org/project/tuitela/).
+
+| Tecla         | Ação                                                    |
+| ------------- | ------------------------------------------------------- |
+| `enter`       | inicia, a partir do campo de host                       |
+| `ctrl+r`      | inicia ou para a ferramenta da aba aberta               |
+| `esc`         | para a ferramenta em execução; fecha um diálogo         |
+| `alt+1`..`4`  | vai para uma aba                                        |
+| `ctrl+s`      | salva um relatório da última execução (`.txt` e `.svg`) |
+| `ctrl+l`      | limpa a tabela                                          |
+| `ctrl+p`      | paleta de comandos                                      |
+| `ctrl+t`      | seletor de temas                                        |
+| `f1`          | teclas                                                  |
+| `f2`          | configurações (timeout, carga, intervalo, saltos, look) |
+| `q`, `ctrl+c` | sai                                                     |
+
+## Interface desktop
+
+As mesmas quatro ferramentas com gráfico de latência, paleta de comandos, temas claro, escuro e do
+sistema, e uma página de configurações. Feita com [ardor](https://pypi.org/project/pyardor/).
+
+| Tecla            | Ação                                      |
+| ---------------- | ----------------------------------------- |
+| `Ctrl+K`         | paleta de comandos                        |
+| `1`..`4`         | vai para uma página                       |
+| `s`              | inicia ou para a ferramenta da página     |
+| `,`              | configurações                             |
+
+Configurações e tema valem para a sessão nas duas interfaces.
 
 ## Permissões
 
