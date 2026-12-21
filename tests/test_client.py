@@ -1,5 +1,6 @@
 import socket
 import struct
+import sys
 
 import pytest
 
@@ -111,6 +112,9 @@ class FakeSocket:
 
 @pytest.fixture
 def client():
+    if sys.platform == "win32":
+        pytest.skip("Windows uses the system ICMP API, not a socket; tests/test_live.py covers it")
+
     def make(answer) -> Client:
         c = Client(timeout=0.05, privileged=True)
         c._sock = FakeSocket(answer)  # ty: ignore[invalid-assignment]
