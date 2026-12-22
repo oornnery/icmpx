@@ -1,5 +1,5 @@
 <!-- Windows installer (WiX 5): per user, no admin. Build: wix build packaging/icmpx.wxs -d Version=X.Y.Z
-     -d Source=dist\icmpx -o icmpx.msi -->
+     -d Source=<absolute path of dist\icmpx> -o icmpx.msi -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package Name="icmpx" Manufacturer="oornnery" Version="$(Version)" Scope="perUser"
            UpgradeCode="1AC6EFF4-24F3-4E59-AB7A-439F6AEABA9C">
