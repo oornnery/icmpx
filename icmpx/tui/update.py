@@ -1,4 +1,4 @@
-"""Update functions: open, close and switch tabs; start, stop and fill each session; apply settings.
+"""Update functions: open, close and switch tabs; start, stop and fill each session; the history panel; settings.
 
 A job's answers carry the id of its session and the run they belong to: the tab may have closed or started again.
 """
@@ -9,19 +9,21 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from tuitela import Field, fx, remove_at, set_at
+from tuitela import fx, remove_at, set_at
 
 from icmpx._models import TIME_EXCEEDED
 
+from . import store
 from .jobs import Round, mtr_job, own_thread, ping_job, trace_job
 from .state import (
+    MAX_HISTORY,
     MAX_HOSTS,
-    MAX_INTERVAL,
     MAX_ROWS,
+    MAX_SAVED,
     MAX_TABS,
-    MIN_INTERVAL,
-    NUMBER,
+    NAMES,
     TOOLS,
+    Entry,
     Mtr,
     Ping,
     Prefs,
@@ -29,6 +31,8 @@ from .state import (
     State,
     Tally,
     Trace,
+    opts,
+    totals,
 )
 
 if TYPE_CHECKING:
@@ -90,12 +94,33 @@ def _focus(m: State, sid: int) -> list[Any]:
     return [fx.focus(f"stop-{sid}" if m.running else f"tabs.{m.tab}.host")]
 
 
+def persist(m: State) -> list[Any]:
+    """Write what the store keeps, in the background; nothing when the State has no file (tests)."""
+    if not m.store:
+        return []
+    job = partial(store.save, m.store, store.dump(m))
+    return [fx.work(job, name="store", on_error=lambda m, error: (m, fx.toast(error, "error", "Not saved")))]
+
+
+def _remember(m: State, s: Session) -> State:
+    """The run that just ended, first in the history; an older run of the same tool and target gives way."""
+    if not s.target:
+        return m
+    t = totals(s)
+    entry = Entry(kind=s.kind, target=s.target, when=s.started, loss=t.loss if t.sent else None, avg=t.avg)
+    older = (e for e in m.history if (e.kind, e.target) != (s.kind, s.target))
+    return m.set(history=(entry, *older)[:MAX_HISTORY])
+
+
 def stop(m: State, *, sid: int) -> tuple[State, list[Any]]:
     s = _get(m, sid)
     if s is None:
         return m, []
     m = _put(m, sid, running=False, ended=time.time() if s.running else s.ended)
-    return m, [fx.cancel((JOB, sid)), *_focus(m, sid)]
+    if not s.running:
+        return m, [fx.cancel((JOB, sid)), *_focus(m, sid)]
+    m = _remember(m, _get(m, sid) or s)
+    return m, [fx.cancel((JOB, sid)), *_focus(m, sid), *persist(m)]
 
 
 def stop_current(m: State) -> Result:
@@ -136,16 +161,22 @@ def has_tab(index: int, m: State) -> bool:
 
 
 def _fresh(m: State, kind: str) -> Session:
-    """A new session with the next id; a Ping takes the interval of the settings."""
-    s = NEW[kind](id=m.next_id)
-    return s.set(interval=Field(f"{m.prefs.interval:g}", allowed=NUMBER)) if isinstance(s, Ping) else s
+    """A new session with the next id; its options start from the settings."""
+    return NEW[kind](id=m.next_id, opts=opts(m.prefs))
+
+
+FULL = f"{MAX_TABS} tabs open: close one first (alt+w)"
+
+
+def _append(m: State, kind: str) -> State:
+    """A fresh `kind` after the last tab, open."""
+    return m.set(tabs=(*m.tabs, _fresh(m, kind)), next_id=m.next_id + 1, tab=len(m.tabs))
 
 
 def new_tab(m: State, kind: str) -> Result:
     if len(m.tabs) >= MAX_TABS:
-        return m, fx.toast(f"{MAX_TABS} tabs open: close one first (alt+w)", "warning")
-    m = m.set(tabs=(*m.tabs, _fresh(m, kind)), next_id=m.next_id + 1)
-    return set_tab(m, len(m.tabs) - 1)
+        return m, fx.toast(FULL, "warning")
+    return set_tab(_append(m, kind), len(m.tabs))
 
 
 def close_tab(m: State, index: int | None = None) -> Result:
@@ -165,10 +196,79 @@ def clear(m: State) -> Result:
     return _put(m, s.id, error="", started=0.0, ended=0.0, **CLEARED[s.kind]), cancels
 
 
-def applied(m: State, prefs: Prefs | None = None) -> State:
-    """The settings dialog closed: Save gives the new Prefs (a new Ping tab takes their interval), esc or Cancel
-    gives None. The open tabs keep the interval typed in them."""
-    return m if prefs is None else m.set(prefs=prefs)
+def applied(m: State, prefs: Prefs | None = None) -> Result:
+    """The settings dialog closed: Save gives the new Prefs (new tabs start from them), esc or Cancel gives None.
+    The open tabs keep the options typed in them."""
+    if prefs is None:
+        return m
+    m = m.set(prefs=prefs)
+    return m, persist(m)
+
+
+def themed(m: State, name: str) -> Result:
+    m = m.set(theme=name)
+    return m, persist(m)
+
+
+def resized(m: State, width: int) -> State:
+    return m.set(width=width)
+
+
+# ------------------------------------------------------------ the tool of a tab, the history panel
+
+
+def _switch(m: State, kind: str) -> State:
+    """The open tab as a fresh `kind`, keeping its id, options and host (the first one, for a route)."""
+    s = m.tool
+    text = s.host.value if kind == "ping" else (s.host.value.replace(",", " ").split() or [""])[0]
+    new = NEW[kind](id=s.id, opts=s.opts)
+    return m.set(tabs=set_at(m.tabs, m.tab, new.set(host=new.host.set_text(text) if text else new.host)))
+
+
+def pick_tool(m: State, name: str) -> Result:
+    """The tool select of a tab that has not run."""
+    if not m.fresh:
+        return m
+    return _switch(m, list(TOOLS)[NAMES.index(name)]), _focus(m, m.tool.id)
+
+
+def next_tool(m: State) -> Result:
+    kinds = list(TOOLS)
+    return pick_tool(m, NAMES[(kinds.index(m.tool.kind) + 1) % len(kinds)])
+
+
+def toggle_side(m: State) -> Result:
+    m = m.set(side=not m.side_open)
+    return m, fx.focus("history") if m.side_open else _focus(m, m.tool.id)
+
+
+def _target(s: Session) -> str:
+    return s.target or " ".join(s.host.value.replace(",", " ").split())
+
+
+def pin(m: State) -> Result:
+    """Save the open tab's target, or forget it when it is saved already."""
+    s = m.tool
+    key = (s.kind, _target(s))
+    if not key[1]:
+        return m
+    kept = tuple(e for e in m.saved if (e.kind, e.target) != key)
+    if len(kept) < len(m.saved):
+        m, text = m.set(saved=kept), f"{key[1]} unpinned"
+    else:
+        m, text = m.set(saved=(Entry(kind=s.kind, target=key[1]), *kept)[:MAX_SAVED]), f"{key[1]} pinned"
+    return m, [fx.toast(text), *persist(m)]
+
+
+def run_entry(m: State, entry: Entry) -> Result:
+    """Run a target of the history panel or the empty page: in the open tab while it has not run, else a new one."""
+    if not m.fresh:
+        if len(m.tabs) >= MAX_TABS:
+            return m, fx.toast(FULL, "warning")
+        m = _append(m, entry.kind)
+    m = _switch(m, entry.kind)
+    s = m.tool
+    return start_current(_put(m, s.id, host=s.host.set_text(entry.target)))
 
 
 # ------------------------------------------------------------ the tools
@@ -178,27 +278,19 @@ def start_current(m: State) -> Result:
     return STARTS[m.tool.kind](m)
 
 
-def _ping_error(hosts: tuple[str, ...], interval: str) -> str:
-    try:
-        seconds = float(interval)
-    except ValueError:
-        seconds = 0.0
-    if not hosts or not MIN_INTERVAL <= seconds <= MAX_INTERVAL:
-        return f"enter hosts and an interval between {MIN_INTERVAL} and {MAX_INTERVAL} s"
-    return f"at most {MAX_HOSTS} hosts in a tab" if len(hosts) > MAX_HOSTS else ""
-
-
 def start_ping(m: State) -> Result:
     s = m.tool
     if not isinstance(s, Ping):
         return m
     hosts = tuple(dict.fromkeys(s.host.value.replace(",", " ").split()))
-    if error := _ping_error(hosts, s.interval.value):
-        return _put(m, s.id, error=error)
+    prefs = s.opts.prefs("ping")
+    error = "enter one or more hosts" if not hosts else f"at most {MAX_HOSTS} hosts in a tab"
+    if isinstance(prefs, str) or not 0 < len(hosts) <= MAX_HOSTS:
+        return _put(m, s.id, error=prefs if isinstance(prefs, str) else error)
     m, cancels = stop(m, sid=s.id)  # enter in a field starts again while running
     m, run = _begin(m, s, " ".join(hosts))
     m = _put(m, s.id, tallies=tuple((host, Tally()) for host in hosts), history=((),) * len(hosts))
-    job = partial(ping_job, hosts, float(s.interval.value), m.prefs)
+    job = partial(ping_job, hosts, prefs.interval, prefs)
     return m, [*cancels, _job(job, s.id, run, partial(got_ping, sid=s.id, run=run)), *_focus(m, s.id)]
 
 
@@ -223,10 +315,13 @@ def _start_route(m: State, job: Callable[..., Any], got: Callable[..., Any]) -> 
     """Traceroute and MTR: one host, one job."""
     s = m.tool
     host = s.host.value.strip()
-    if not host:
-        return _put(m, s.id, error="enter a host")
+    prefs = s.opts.prefs(s.kind)
+    if not host or isinstance(prefs, str):
+        return _put(m, s.id, error=prefs if isinstance(prefs, str) else "enter a host")
+    m, cancels = stop(m, sid=s.id)
     m, run = _begin(m, s, host)
-    return m, [_job(partial(job, host, m.prefs), s.id, run, partial(got, sid=s.id, run=run)), *_focus(m, s.id)]
+    got = partial(got, sid=s.id, run=run)
+    return m, [*cancels, _job(partial(job, host, prefs), s.id, run, got), *_focus(m, s.id)]
 
 
 def start_trace(m: State) -> Result:

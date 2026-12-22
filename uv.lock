@@ -425,7 +425,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "pyardor", extras = ["qt"], marker = "python_full_version >= '3.14' and extra == 'desktop'", specifier = ">=0.0.40" },
+    { name = "pyardor", extras = ["qt"], marker = "python_full_version >= '3.14' and extra == 'desktop'", specifier = ">=0.0.41" },
     { name = "tuitela", specifier = ">=0.3.2" },
 ]
 provides-extras = ["desktop"]
@@ -716,15 +716,15 @@ wheels = [
 
 [[package]]
 name = "pyardor"
-version = "0.0.40"
+version = "0.0.41"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pywebview" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4e/0c/40309bff938cb3605e5d8526c286d62ae892447355c8893449eaa7458fd5/pyardor-0.0.40.tar.gz", hash = "sha256:031837f3ba1f6d8382ecc7f772e1337a7602cc3247f1ed60dce5ce7045144c63", size = 2879919, upload-time = "2026-12-21T23:25:02.575Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/e9/dc4539a77529425c20ee05a2fad38385488f92c44bcd32fe14655ee3c1ab/pyardor-0.0.41.tar.gz", hash = "sha256:2eaa7d9bf4d38494dc242431bd045a687478ab96ade1b450639c8d279d025496", size = 2909472, upload-time = "2026-12-22T04:21:39.397Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/38/24/04340ac6880e450ed7acdd30526657a8d9629bcbbeb272930f93933dc5fd/pyardor-0.0.40-py3-none-any.whl", hash = "sha256:b8968b792517d9e54f18b38154911e24a3447b649364ae8a06bdb8a21d81ff04", size = 3025509, upload-time = "2026-12-21T23:25:00.956Z" },
+    { url = "https://files.pythonhosted.org/packages/51/6d/ddd0e2a53467e6bc27c25bc716ff0850d430038d12a25359fda3a11311d9/pyardor-0.0.41-py3-none-any.whl", hash = "sha256:43c4b44d8edf6d23ac4f12fc0a11c469ec11b684a874656948393c1eca86bff4", size = 3063705, upload-time = "2026-12-22T04:21:37.922Z" },
 ]
 
 [package.optional-dependencies]

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from tuitela import Field, MenuState, Model
+import functools
+
+from tuitela import Field, MenuState, Model, SelectState
 
 from icmpx._models import Hop, Reply, Stats
 
 TOOLS = {"ping": "Ping", "trace": "Traceroute", "mtr": "MTR"}  # kind -> name
+NAMES = tuple(TOOLS.values())
 MIN_INTERVAL = 0.2  # seconds; anything faster floods the target (the desktop app has the same floor)
 MAX_INTERVAL = 10.0  # seconds; the job sleeps the whole interval before Stop can reach it
 MAX_ROWS = 500  # replies kept per host for the chart
@@ -17,11 +20,43 @@ MAX_LABEL = 24  # characters of a tab label
 DEFAULT_HOST = "1.1.1.1"
 DEFAULT_HOSTS = "1.1.1.1 8.8.8.8"
 NUMBER = r"[0-9.]"  # what a numeric Field accepts
+MIN_TIMEOUT = 0.01  # seconds; a timeout must be above zero
+MAX_TIMEOUT = 10.0  # seconds; a probe blocks Stop for this long
+MAX_PAYLOAD = 65499  # bytes: the largest IPv4 echo payload with a 20-byte IP header
+MAX_HISTORY = 50  # runs kept in the history panel and the saved file
+MAX_SAVED = 20  # pinned targets
+WIDE = 120  # columns of the page (the panel left out) from which the chart sits beside the table
+SIDE_MIN = 120  # columns from which the history panel shows unless toggled
+# (option, label, type, lowest, highest): the settings dialog and each tab's options are checked against these
+LIMITS: tuple[tuple[str, str, type, float, float], ...] = (
+    ("timeout", "timeout (s)", float, MIN_TIMEOUT, MAX_TIMEOUT),
+    ("size", "payload (bytes)", int, 0, MAX_PAYLOAD),
+    ("interval", "interval (s)", float, MIN_INTERVAL, MAX_INTERVAL),
+    ("hops", "max hops", int, 1, 255),
+    ("probes", "probes per hop", int, 1, 10),
+)
+OPTIONS = {"ping": ("interval", "timeout", "size"), "trace": ("hops", "probes", "timeout", "size"),
+           "mtr": ("hops", "timeout", "size")}  # fmt: skip  # the options each tool's tab shows, in order
+
+
+def check(texts: dict[str, str]) -> dict[str, float] | str:
+    """The values of the options in `texts`, or what is wrong with the first bad one."""
+    values: dict[str, float] = {}
+    for key, label, kind, lo, hi in LIMITS:
+        if key not in texts:
+            continue
+        try:
+            value = kind(texts[key])
+        except ValueError:
+            return f"{label}: not a number"
+        if not lo <= value <= hi:
+            return f"{label}: between {lo:g} and {hi:g}"
+        values[key] = value
+    return values
 
 
 class Prefs(Model):
-    """The settings: what each job reads when it starts. shortcut: kept for the session only, tuitela has no
-    documented persistence; save them to a file if users ask."""
+    """The settings: what a new tab's options start from. Kept between runs (see `store`)."""
 
     timeout: float = 1.0  # seconds to wait for each answer
     size: int = 0  # payload bytes
@@ -29,6 +64,27 @@ class Prefs(Model):
     hops: int = 30  # traceroute and MTR max hops
     probes: int = 3  # traceroute probes per hop
     dns: bool = True  # resolve hop hostnames
+
+
+class Opts(Model):
+    """A tab's options, as typed: Start checks them against LIMITS. `opts(prefs)` makes the ones a tab starts with."""
+
+    interval: Field = Field("1", allowed=NUMBER)
+    timeout: Field = Field("1", allowed=NUMBER)
+    size: Field = Field("0", allowed=NUMBER)
+    hops: Field = Field("30", allowed=NUMBER)
+    probes: Field = Field("3", allowed=NUMBER)
+    dns: bool = True
+
+    def prefs(self, kind: str) -> Prefs | str:
+        """The Prefs a job of `kind` runs with, or what is wrong with the first bad option it reads."""
+        values = check({key: getattr(self, key).value for key in OPTIONS[kind]})
+        return values if isinstance(values, str) else Prefs().set(**values, dns=self.dns)
+
+
+def opts(prefs: Prefs) -> Opts:
+    fields = {key: Field(f"{getattr(prefs, key):g}", allowed=NUMBER) for key, *_ in LIMITS}
+    return Opts(dns=prefs.dns).set(**fields)
 
 
 class Tally(Model):
@@ -54,6 +110,8 @@ class Tool(Model):
     target: str = ""  # what the last run was started on, for the tab label and the report
     started: float = 0.0  # epoch seconds of the last start (0: never ran)
     ended: float = 0.0
+    opts: Opts = Opts()
+    pick: SelectState = SelectState(options=NAMES)  # the tool, chosen while the tab has not run
 
     def label(self, room: int = MAX_LABEL) -> str:
         """The tool, then its first target and how many more ("Ping 1.1.1.1 +1"), in `room` characters."""
@@ -65,7 +123,6 @@ class Tool(Model):
 class Ping(Tool):
     kind = "ping"
     host: Field = Field(DEFAULT_HOSTS)  # one or more hosts
-    interval: Field = Field("1.0", allowed=NUMBER)
     tallies: tuple[tuple[str, Tally], ...] = ()
     history: tuple[tuple[Reply, ...], ...] = ()  # one line of the chart per host, in the order of `tallies`
     dead: int = 0  # hosts whose job failed: the run is over when every one has
@@ -74,12 +131,14 @@ class Ping(Tool):
 class Trace(Tool):
     kind = "trace"
     host: Field = Field(DEFAULT_HOST)
+    pick: SelectState = SelectState(options=NAMES, index=1)
     hops: tuple[Hop, ...] = ()
 
 
 class Mtr(Tool):
     kind = "mtr"
     host: Field = Field(DEFAULT_HOST)
+    pick: SelectState = SelectState(options=NAMES, index=2)
     hops: tuple[Tally, ...] = ()
     end: int = 0  # TTL where the target answered (0: not yet); deeper hops of a failed pass are noise
     trail: tuple[Reply, ...] = ()  # the target's reply of each round since it answered, for the chart
@@ -88,12 +147,65 @@ class Mtr(Tool):
 Session = Ping | Trace | Mtr
 
 
+class Totals(Model):
+    """Every host of a Ping together, the target of an MTR, the last hop of a traceroute."""
+
+    sent: int = 0
+    received: int = 0
+    avg: float | None = None
+    low: float | None = None
+    high: float | None = None
+
+    @property
+    def loss(self) -> float:
+        return 100.0 * (self.sent - self.received) / self.sent if self.sent else 0.0
+
+
+def totals(s: Session) -> Totals:
+    if isinstance(s, Ping):
+        stats = [t.stats for _, t in s.tallies]
+    elif isinstance(s, Mtr):
+        stats = [s.hops[s.end - 1].stats] if s.end else []
+    else:
+        last = s.hops[-1].replies if s.hops and any(r.ok for r in s.hops[-1].replies) else ()
+        stats = [functools.reduce(Stats.add, last, Stats())] if last else []
+    received = sum(x.received for x in stats)
+    timed = [x for x in stats if x.received]
+    return Totals(
+        sent=sum(x.sent for x in stats),
+        received=received,
+        avg=sum(x.avg * x.received for x in timed if x.avg is not None) / received if received else None,
+        low=min((x.min for x in timed if x.min is not None), default=None),
+        high=max((x.max for x in timed if x.max is not None), default=None),
+    )
+
+
+class Entry(Model):
+    """A run in the history, or a pinned target (`when` 0)."""
+
+    kind: str = "ping"
+    target: str = ""
+    when: float = 0.0  # epoch seconds it started
+    loss: float | None = None  # percent, all hosts together
+    avg: float | None = None  # ms: all hosts, or the MTR target
+
+
 class State(Model):
     tab: int = 0
     tabs: tuple[Session, ...] = (Ping(),)
     next_id: int = 1  # the id of the next tab opened
     prefs: Prefs = Prefs()
     menu: MenuState | None = None  # the menu bar's marked and open menus; `app.make` puts its items in
+    width: int = 110  # the terminal's, from Resize
+    side: bool | None = None  # the history panel, as toggled (None: shown on a wide enough screen)
+    history: tuple[Entry, ...] = ()  # newest first
+    saved: tuple[Entry, ...] = ()
+    store: str = ""  # the file history, saved targets, settings and theme are kept in ("": none, as in tests)
+    theme: str = ""  # picked with ctrl+t ("": the library's)
+
+    @property
+    def side_open(self) -> bool:
+        return self.side if self.side is not None else self.width >= SIDE_MIN
 
     @property
     def tool(self) -> Session:
@@ -108,6 +220,11 @@ class State(Model):
     def ran(self) -> bool:
         """The open tab's tool has results: running or stopped."""
         return self.tool.started > 0
+
+    @property
+    def fresh(self) -> bool:
+        """The open tab has not run: its tool can still change."""
+        return not self.tool.running and not self.tool.started
 
     @property
     def finished(self) -> bool:

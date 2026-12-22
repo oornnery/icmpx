@@ -1,47 +1,44 @@
-"""Settings: probe values, appearance and the shortcut list. ardor's `Number` keeps each value in its range."""
+"""The Settings dialog: the defaults each new tab starts from, and the theme. Kept between runs.
+ardor's `Number` keeps each value in its range before the handler runs."""
 
-from ardor import Card, Column, Grid, Number, PageHeader, Shortcuts, Switch, ToggleGroup
+from functools import partial
 
-from .commands import SHORTCUTS
-from .state import Icmp
+from ardor import Column, Dialog, Grid, Number, Separator, Switch, ToggleGroup
 
-MAX_TIMEOUT = 10.0  # seconds, as in the terminal UI
-MAX_PAYLOAD = 65499  # 65535 - IP header (20) - ICMP header (8): the largest echo payload
+from .state import RANGES, Icmp
 
 
-def settings_page(s: Icmp):
-    yield PageHeader("Settings", description="A tool reads these when it starts. They last until the app closes.")
-    with Grid(cols=2, gap=4):
-        with Column(gap=4):
-            with Card(title="Probes", description="Used by every tool.", key="probes"):
-                yield Number(Icmp.timeout, min=0.1, max=MAX_TIMEOUT, step=0.1, label="Timeout (s)", key="timeout")
-                yield Number(Icmp.size, min=0, max=MAX_PAYLOAD, step=1, label="Payload size (bytes)", key="size")
-                yield Number(
-                    Icmp.ping_interval,
-                    min=0.2,
-                    max=10,
-                    step=0.1,
-                    label="Ping interval for new tabs (s)",
-                    key="interval",
-                )
-            with Card(title="Traceroute and MTR", key="trace"):
-                yield Number(Icmp.max_hops, min=1, max=255, step=1, label="Max hops", key="max-hops")
-                yield Number(Icmp.trace_probes, min=1, max=10, step=1, label="Probes per hop", key="probes-per-hop")
-                yield Switch(
-                    Icmp.resolve_names,
-                    "Resolve hostnames",
-                    description="Look up the name of each traceroute hop.",
-                    key="resolve",
-                )
-        with Column(gap=4):
-            with Card(title="Appearance", key="appearance"):
-                yield ToggleGroup(
-                    s.theme,
-                    [("light", "Light", "sun"), ("dark", "Dark", "moon"), ("system", "System", "monitor")],
-                    label="Theme",
-                    required=True,
-                    on_change=Icmp.set_mode,
-                    key="theme",
-                )
-            with Card(title="Keyboard shortcuts", description="Not active while typing in a field.", key="keys"):
-                yield Shortcuts(SHORTCUTS)
+def settings_dialog(s: Icmp):
+    def number(name: str, label: str, step: float, key: str) -> Number:
+        low, high = RANGES[name]
+        change = partial(Icmp.set_setting, name=name)
+        return Number(getattr(s, name), min=low, max=high, step=step, label=label, on_change=change, key=key)
+
+    with (
+        Dialog(
+            open=Icmp.settings, title="Settings", description="New tabs start from these. Each tab can change them."
+        ),
+        Column(gap=4),
+    ):
+        with Grid(cols=2, gap=4):
+            yield number("timeout", "Timeout (s)", 0.1, "timeout")
+            yield number("size", "Payload (bytes)", 1, "size")
+            yield number("ping_interval", "Ping interval (s)", 0.1, "interval")
+            yield number("max_hops", "Max hops", 1, "max-hops")
+            yield number("trace_probes", "Traceroute probes per hop", 1, "probes-per-hop")
+        yield Switch(
+            s.resolve_names,
+            "Resolve hostnames",
+            description="Look up the name of each traceroute and MTR hop.",
+            on_change=partial(Icmp.set_setting, name="resolve_names"),
+            key="resolve",
+        )
+        yield Separator()
+        yield ToggleGroup(
+            s.theme,
+            [("light", "Light", "sun"), ("dark", "Dark", "moon"), ("system", "System", "monitor")],
+            label="Theme",
+            required=True,
+            on_change=Icmp.set_mode,
+            key="theme",
+        )
