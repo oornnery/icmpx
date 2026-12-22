@@ -20,4 +20,11 @@ exes = [
     EXE(PYZ(a.pure), a.scripts, exclude_binaries=True, name=name, console=console)
     for a, name, console in ((cli, "icmpx", True), (gui, "icmpx-gui", False))
 ]
-COLLECT(*exes, cli.binaries, cli.datas, gui.binaries, gui.datas, name="icmpx")
+
+
+def binaries(a):
+    # fontconfig comes from the system: a bundled copy older than /etc/fonts warns on every line it cannot read
+    return [b for b in a.binaries if not os.path.basename(b[0]).startswith("libfontconfig.so")]
+
+
+COLLECT(*exes, binaries(cli), cli.datas, binaries(gui), gui.datas, name="icmpx")

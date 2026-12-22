@@ -8,6 +8,11 @@ All notable changes to this project will be documented in this file.
 
 - A new tab (`+`, New tab, `n`) is always a Ping tab; the tool is picked in the tab.
 
+### Fixed
+
+- Linux builds: the desktop UI printed a page of `Fontconfig warning` lines at start; the builds use the system's
+  fontconfig.
+
 ## [0.2.4] - 2026-12-22
 
 ### Added
