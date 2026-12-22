@@ -5,6 +5,7 @@ ardor's `cancel` cannot reach a job that is sleeping or probing, so each job als
 sets: the job leaves its pause at once and gives its pool thread back."""
 
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -26,6 +27,19 @@ def _resolve(host: str) -> str:
         raise socket.gaierror(exc.errno, f"Cannot resolve {host!r}: {exc.strerror}") from exc
     except UnicodeError as exc:  # getaddrinfo's IDNA step: an empty label ("x..y") or one over 63 characters
         raise socket.gaierror(socket.EAI_NONAME, f"Cannot resolve {host!r}: not a valid host name") from exc
+
+
+def socket_mode() -> str:
+    """How this process can send ICMP, for the status bar: the same order Client tries."""
+    if sys.platform == "win32":
+        return "Windows ICMP API"
+    for kind, name in ((socket.SOCK_DGRAM, "ping socket"), (socket.SOCK_RAW, "raw socket")):
+        try:
+            socket.socket(socket.AF_INET, kind, socket.IPPROTO_ICMP).close()
+        except OSError:
+            continue
+        return name
+    return "no ICMP permission"
 
 
 def describe(exc: Exception) -> str:

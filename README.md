@@ -93,55 +93,57 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 
 ## Terminal UI
 
-Ping, Traceroute and MTR in tabs: open as many of each as you want and they run side by side. Ping takes one
-or more hosts and draws a line per host. Menu bar, command palette, theme picker, settings, and reports of a
-run. Built on [tuitela](https://pypi.org/project/tuitela/).
+Ping, Traceroute and MTR in tabs that run side by side. Each tab has a request bar (tool, target, its own
+options, Start), a status line, a chart and a table. A side panel keeps recent runs and pinned targets;
+settings, theme and history are kept between runs. Built on [tuitela](https://pypi.org/project/tuitela/).
 
 | Key                     | Action                                                    |
 | ----------------------- | --------------------------------------------------------- |
-| `enter`                 | start, from the host field                                |
+| `enter`                 | start, from the target field                              |
 | `ctrl+r`                | start or stop the open tab                                |
 | `esc`                   | stop a running tool; close a dialog                       |
 | `alt+p` `alt+t` `alt+m` | new Ping, Traceroute or MTR tab                           |
+| `ctrl+o`                | change the tool of a tab that has not run                 |
 | `alt+w`                 | close the tab                                             |
 | `alt+1`..`9`            | go to a tab                                               |
 | `ctrl+pgdn` `ctrl+pgup` | next or previous tab                                      |
+| `ctrl+b`                | history panel; `enter` runs an entry again                |
+| `alt+s`                 | pin or unpin the target                                   |
+| `alt+h`                 | clear the history                                         |
 | `ctrl+s`                | save a report of the last run (`.txt`, `.csv` and `.svg`) |
-| `ctrl+l`                | clear the table                                           |
+| `ctrl+l`                | clear the results                                         |
 | `f10`                   | menu bar                                                  |
 | `ctrl+p`                | command palette                                           |
 | `ctrl+t`                | theme picker                                              |
 | `f1`                    | keys                                                      |
-| `?`                     | help (outside a text field)                               |
-| `f2`                    | settings (timeout, payload, interval, hops, look)         |
+| `f2`                    | settings: the defaults of a new tab, and the look         |
 | `ctrl+q`, `ctrl+c`      | quit                                                      |
 
 ## Desktop UI
 
-The same three tools, each page with its sessions in tabs that can be dragged into split panes. Metric cards,
-latency charts, CSV export, chart saved as PNG, a menu bar, a command palette, and light, dark and system
-themes. Built on [ardor](https://pypi.org/project/pyardor/).
+One workspace of tabs for the three tools; tabs can be dragged into split panes. Each tab has a request bar
+(tool, target, options, Start), a status line, a latency chart and a table. The sidebar lists saved targets
+and recent runs; a click opens one again. Export as CSV, the chart or the whole window as PNG. Settings,
+theme and history are kept between runs. Built on [ardor](https://pypi.org/project/pyardor/).
 
-| Key           | Action                            |
-| ------------- | --------------------------------- |
-| `Ctrl+K`      | command palette                   |
-| `n`           | new session of the current tool   |
-| `s`           | start or stop the current session |
-| `1`..`9`      | go to a tab of the current tool   |
-| `w`, `Ctrl+W` | close the current tab             |
-| `Ctrl+B`      | collapse the sidebar to icons     |
-| `,`           | settings                          |
-| `Ctrl+Q`      | quit                              |
-
-Settings and theme last for the session in both UIs.
+| Key           | Action                        |
+| ------------- | ----------------------------- |
+| `Ctrl+K`      | command palette               |
+| `n`           | new tab                       |
+| `s`           | start or stop the current tab |
+| `1`..`9`      | go to a tab                   |
+| `w`, `Ctrl+W` | close the current tab         |
+| `Ctrl+B`      | collapse the sidebar to icons |
+| `,`           | settings                      |
+| `Ctrl+Q`      | quit                          |
 
 ## Screenshots
 
 Dark is the default look of both UIs; every screenshot here comes from real pings to `1.1.1.1`.
 
-| Desktop, light theme                                                                                       | Desktop, settings                                                                                        |
-| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| ![Desktop UI in the light theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-light.png) | ![Desktop UI settings page](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-settings.png) |
+| Desktop, light theme                                                                                       | Desktop, settings                                                                                          |
+| ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| ![Desktop UI in the light theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-light.png) | ![Desktop UI settings dialog](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-settings.png) |
 
 | Terminal, `catppuccin-latte` (light)                                                                      | Terminal, `gruvbox`                                                                                             |
 | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |

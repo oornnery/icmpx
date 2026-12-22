@@ -1,8 +1,13 @@
-"""The app state: open sessions (one tool each, run in parallel), the settings and every handler the pages call."""
+"""The app state: open sessions (one tab each, any tool, run in parallel), recent runs, saved targets, the defaults
+for new tabs and every handler the views call."""
 
 import dataclasses
+import math
 import threading
+import time
+import zlib
 from functools import partial
+from pathlib import Path
 from typing import Any, Literal
 
 from ardor import (
@@ -13,15 +18,16 @@ from ardor import (
     background,
     cancel,
     close_doc,
-    current_page,
     export_chart,
-    navigate,
+    export_page,
     open_doc,
     quit_app,
     save_file,
     set_theme,
     toast,
 )
+
+from icmpx import Stats
 
 from . import export, jobs
 
@@ -31,28 +37,60 @@ TOOLS = {
     "trace": ("Traceroute", "route", "1.1.1.1"),
     "mtr": ("MTR", "waypoints", "1.1.1.1"),
 }
-CHARTS = ("ping", "mtr")  # tools whose page has a chart
-MAX_SESSIONS = 9  # tabs per tool: one per number key
+CHARTS = ("ping", "mtr")  # tools whose tab has a chart
+MAX_SESSIONS = 9  # open tabs: one per number key
 MAX_HOSTS = 10  # per ping, as in the terminal UI
 MAX_ROUNDS = 60  # ping rounds kept for the chart, per host
+MAX_RECENT = 50  # runs kept in the sidebar and the store
+MAX_SAVED = 50
+DAY_S = 86400
+MAX_TARGET = 1024  # characters of a target kept in the store: ten long host names
 THEMES = ("light", "dark", "system")
+MAX_TIMEOUT = 10.0  # seconds, as in the terminal UI
+MAX_PAYLOAD = 65499  # 65535 - IP header (20) - ICMP header (8): the largest echo payload
+MIN_INTERVAL = 0.2  # seconds between ping rounds, as in the terminal UI
+MAX_INTERVAL = 10.0
+RANGES = {  # of the number settings, also the ranges of the dialog and of each tab's options
+    "timeout": (0.1, MAX_TIMEOUT),
+    "size": (0, MAX_PAYLOAD),
+    "ping_interval": (MIN_INTERVAL, MAX_INTERVAL),
+    "max_hops": (1, 255),
+    "trace_probes": (1, 10),
+}
+# per-tab options and the setting each one starts from
+OPTIONS = {
+    "interval": "ping_interval",
+    "timeout": "timeout",
+    "size": "size",
+    "max_hops": "max_hops",
+    "probes": "trace_probes",
+    "resolve": "resolve_names",
+}
+SETTINGS = tuple(OPTIONS.values())
 
 
 class Session(State):
-    """One open tool: its target, its job and its results. `run` counts its starts: an answer from an earlier start,
-    still in the queue, is dropped."""
+    """One tab: its tool, target, options, job and results. `run` counts its starts: an answer from an earlier start,
+    still in the queue, is dropped. The tool can change until the first start."""
 
     id: int = 0
     tool: str = "ping"
     target: Field = Field("")
-    started: str = ""  # the target of the last start, for the label
+    started: str = ""  # the target of the last start, for the tab title
     running: bool = False
     run: int = 0
     error: str = ""
     rows: tuple[Any, ...] = ()  # ping: (host, address or None, Stats); traceroute: Hop; MTR: jobs.MtrRow
     history: tuple[tuple[float | None, ...], ...] = ()  # ping: one RTT per host per round, None when lost
     addr: str = ""  # MTR: the target's address; the last hop is the destination when it matches
-    interval: float = 1.0  # ping: seconds between rounds, from the settings when the tab opens
+    began: float = 0.0  # wall clock of the last start and of its end, for the elapsed time
+    ended: float = 0.0
+    interval: float = 1.0
+    timeout: float = 1.0
+    size: int = 0
+    max_hops: int = 30
+    probes: int = 3
+    resolve: bool = True
     halt: threading.Event | None = None  # set by Stop, so the job leaves its pause at once (see jobs)
 
     @property
@@ -63,9 +101,40 @@ class Session(State):
     def label(self) -> str:
         return f"{self.title} {self.started}" if self.started else f"New {self.title}"
 
+    @property
+    def fresh(self) -> bool:
+        """No run on screen: never started, or stopped and cleared."""
+        return not self.running and not self.began
 
-def new_session(sid: int, tool: str, interval: float = 1.0) -> Session:
-    return Session(id=sid, tool=tool, target=Field(TOOLS[tool][2]), interval=interval)
+    @property
+    def elapsed(self) -> float:
+        return ((self.ended if not self.running else time.time()) - self.began) if self.began else 0.0
+
+    @property
+    def summary(self) -> str:
+        """One line for the sidebar: loss and average (ping), hops (traceroute), hops and worst loss (MTR)."""
+        if not self.rows:
+            return "no answer" if self.error else "--"
+        if self.tool == "ping":
+            sent, received, avg = totals(self.rows)
+            loss = 100 * (sent - received) / sent if sent else 0.0
+            return f"{loss:.0f}% loss · {avg:.1f} ms" if avg is not None else f"{loss:.0f}% loss"
+        if self.tool == "trace":
+            return f"{len(self.rows)} hops"
+        worst = max((st.loss for _, addr, _, st in self.rows if addr != "*"), default=0.0)
+        return f"{len(self.rows)} hops · {worst:.0f}% worst"
+
+
+def totals(rows: tuple[tuple[str, str | None, Stats], ...]) -> tuple[int, int, float | None]:
+    """Ping: probes sent and received over every host, and the mean RTT of the answers."""
+    sent = sum(st.sent for _, _, st in rows)
+    received = sum(st.received for _, _, st in rows)
+    weighted = sum((st.avg or 0) * st.received for _, _, st in rows)
+    return sent, received, weighted / received if received else None
+
+
+def new_session(sid: int, tool: str, interval: float = 1.0, **options: Any) -> Session:
+    return Session(id=sid, tool=tool, target=Field(TOOLS[tool][2]), interval=interval, **options)
 
 
 def _docs(layout: WorkspaceLayout) -> set[str]:
@@ -76,12 +145,17 @@ def _key(sid: int) -> str:
     return f"session-{sid}"
 
 
+Recent = tuple[str, str, float, str]  # tool, target, when it ran, summary
+Saved = tuple[str, str]  # tool, target
+
+
 class Icmp(State):
     palette: bool = False
     help: bool = False  # the shortcuts dialog
+    settings: bool = False  # the settings dialog
     collapsed: bool = False  # the sidebar shows only its icons
     theme: Literal["light", "dark", "system"] = "system"
-    # settings: a job reads them when it starts; they last for the session (ardor has no persistence)
+    # defaults for new tabs
     timeout: float = 1.0
     size: int = 0
     ping_interval: float = 1.0
@@ -90,24 +164,23 @@ class Icmp(State):
     resolve_names: bool = True
 
     sessions: tuple[Session, ...] = dataclasses.field(default_factory=lambda: (new_session(1, "ping"),))
-    # each tool page keeps its open sessions as tabs; a session lives exactly as long as its tab
-    ping_tabs: WorkspaceLayout = WorkspaceLayout(WorkspacePane(("1",), "1"))
-    trace_tabs: WorkspaceLayout = WorkspaceLayout()
-    mtr_tabs: WorkspaceLayout = WorkspaceLayout()
+    tabs: WorkspaceLayout = WorkspaceLayout(WorkspacePane(("1",), "1"))  # a session lives as long as its tab
     current: int = 1  # the session keys and menus act on, while its tab shows; 0 when none
     next_id: int = 2
+
+    recent: tuple[Recent, ...] = ()  # newest first
+    saved: tuple[Saved, ...] = ()
+    query: Field = Field("")  # the sidebar filter
+    prefs: Any = None  # ardor's `app.prefs`: recent, saved and the settings are written there when they change
+    socket_mode: str = ""  # shown in the status bar
+    version: str = ""
 
     def find(self, sid: int) -> Session | None:
         return next((x for x in self.sessions if x.id == sid), None)
 
-    def tabs(self, tool: str) -> WorkspaceLayout:
-        return {"ping": self.ping_tabs, "trace": self.trace_tabs, "mtr": self.mtr_tabs}[tool]
-
     def session(self) -> Session | None:
-        """The session on screen: the current one if its tab shows, else the first pane's tab. In a view or handler."""
-        if (tool := current_page()) not in TOOLS:
-            return None
-        showing = [int(pane.active) for pane in self.tabs(tool).panes]
+        """The session on screen: the current one if its tab shows, else the first pane's tab."""
+        showing = [int(pane.active) for pane in self.tabs.panes]
         return self.find(self.current if self.current in showing else showing[0]) if showing else None
 
     def _put(self, sid: int, **changes: Any) -> None:
@@ -121,73 +194,80 @@ class Icmp(State):
     def _drop(self, sid: int) -> None:
         if (s := self.find(sid)) is not None:
             self._halt(s)
+            if s.running:
+                self._remember(s.set(running=False, ended=time.time()))
         self.sessions = tuple(x for x in self.sessions if x.id != sid)
 
-    # sessions
+    # tabs
 
-    def open(self, tool: str) -> None:
-        """A new session of `tool`, in a tab of its page."""
+    def open(self, tool: str, target: str | None = None) -> None:
+        """A new tab of `tool`, with the defaults from the settings."""
         if tool not in TOOLS:  # the value comes from the page
             return
-        if sum(x.tool == tool for x in self.sessions) >= MAX_SESSIONS:
-            toast(f"At most {MAX_SESSIONS} {TOOLS[tool][0]} tabs: close one first", tone="warning")
+        if len(self.sessions) >= MAX_SESSIONS:
+            toast(f"At most {MAX_SESSIONS} tabs: close one first", tone="warning")
             return
         sid, self.next_id = self.next_id, self.next_id + 1
-        self.sessions = (*self.sessions, new_session(sid, tool, self.ping_interval))
-        setattr(self, f"{tool}_tabs", open_doc(self.tabs(tool), str(sid)))
+        options = {name: getattr(self, setting) for name, setting in OPTIONS.items()}
+        x = new_session(sid, tool, **options)
+        self.sessions = (*self.sessions, x if target is None else x.set(target=Field(target)))
+        self.tabs = open_doc(self.tabs, str(sid))
         self.current = sid
-        navigate(tool)
 
     def open_like_current(self) -> None:
-        tool = current_page()
-        self.open(tool if tool in TOOLS else "ping")
+        x = self.session()
+        self.open(x.tool if x is not None else "ping")
 
     def show(self, sid: int) -> None:
-        if (x := self.find(sid)) is not None:
-            setattr(self, f"{x.tool}_tabs", open_doc(self.tabs(x.tool), str(sid)))
+        if self.find(sid) is not None:
+            self.tabs = open_doc(self.tabs, str(sid))
             self.current = sid
-            navigate(x.tool)
 
     def jump(self, index: int) -> None:
-        """The tab number `index` of the page on screen, in reading order."""
-        if (tool := current_page()) in TOOLS:
-            docs = [doc for pane in self.tabs(tool).panes for doc in pane.tabs]
-            if index < len(docs):
-                self.show(int(docs[index]))
+        """The tab number `index`, in reading order."""
+        docs = [doc for pane in self.tabs.panes for doc in pane.tabs]
+        if index < len(docs):
+            self.show(int(docs[index]))
 
     def close(self, sid: int | None = None) -> None:
         """Close the session's tab and stop its job."""
         x = self.find(sid) if sid is not None else self.session()
         if x is not None:
-            setattr(self, f"{x.tool}_tabs", close_doc(self.tabs(x.tool), str(x.id)))
+            self.tabs = close_doc(self.tabs, str(x.id))
             self._drop(x.id)
 
     def set_tabs(self, layout: WorkspaceLayout) -> None:
         """A tab was clicked, moved, split or closed: a closed tab's session stops and goes."""
-        if (tool := current_page()) not in TOOLS:
-            return
-        old = self.tabs(tool)
-        for doc in _docs(old) - _docs(layout):
+        for doc in _docs(self.tabs) - _docs(layout):
             self._drop(int(doc))
-        shown = {pane.active for pane in layout.panes} - {pane.active for pane in old.panes}
+        shown = {pane.active for pane in layout.panes} - {pane.active for pane in self.tabs.panes}
         if shown:
             self.current = int(shown.pop())
-        setattr(self, f"{tool}_tabs", layout)
+        self.tabs = layout
 
-    # the current session's tool
+    def set_tool(self, tool: str, *, sid: int) -> None:
+        """Change a tab's tool while it has no run on screen; the target follows when it is still the old default."""
+        if (x := self.find(sid)) is None or not x.fresh or tool not in TOOLS:
+            return
+        target = TOOLS[tool][2] if x.target.value == TOOLS[x.tool][2] else x.target.value
+        self._put(sid, tool=tool, target=Field(target))
+
+    def set_option(self, value: Any, *, sid: int, name: str) -> None:
+        if name in OPTIONS and self.find(sid) is not None:
+            self._put(sid, **{name: value})  # `Number` has clamped it to its range
+
+    # the session's job
 
     def _job(self, s: Session, halt: threading.Event) -> tuple[Any, tuple[Any, ...], str] | None:
-        """The job, its arguments (settings read now) and the label target; None when the target is empty."""
+        """The job, its arguments (the tab's options) and the label target; None when the target is empty."""
         if s.tool == "ping":
             names = jobs.hosts(s.target.value)
-            args = (names, s.interval, self.timeout, self.size, halt)
-            return (jobs.ping_job, args, " ".join(names)) if names else None
+            return (jobs.ping_job, (names, s.interval, s.timeout, s.size, halt), " ".join(names)) if names else None
         if not (host := s.target.value.strip()):
             return None
         if s.tool == "trace":
-            args = (host, self.timeout, self.size, self.max_hops, self.trace_probes, self.resolve_names, halt)
-            return jobs.trace_job, args, host
-        return jobs.mtr_job, (host, self.timeout, self.size, self.max_hops, self.resolve_names, halt), host
+            return jobs.trace_job, (host, s.timeout, s.size, s.max_hops, s.probes, s.resolve, halt), host
+        return jobs.mtr_job, (host, s.timeout, s.size, s.max_hops, s.resolve, halt), host
 
     def start(self, sid: int | None = None) -> None:
         """Start that session (its tab's button and Enter), or the one on screen (keys, menus)."""
@@ -203,7 +283,7 @@ class Icmp(State):
         fn, args, started = job
         run = s.run + 1
         changes = {"running": True, "error": "", "rows": (), "history": (), "addr": "", "run": run, "halt": halt}
-        self._put(s.id, started=started, **changes)
+        self._put(s.id, started=started, began=time.time(), ended=0.0, **changes)
         guard = {"sid": s.id, "run": run}
         background(
             fn,
@@ -214,10 +294,17 @@ class Icmp(State):
             on_error=partial(Icmp.failed, **guard),
         )
 
+    def quick(self, target: str, *, sid: int) -> None:
+        """A one-click target of an empty tab: fill it in and start."""
+        if (x := self.find(sid)) is not None and not x.running:
+            self._put(sid, target=Field(target))
+            self.start(sid)
+
     def stop(self, sid: int | None = None) -> None:
         if (s := self.session() if sid is None else self.find(sid)) is not None:
             self._halt(s)
-            self._put(s.id, running=False)
+            if s.running:
+                self._end(s.id)
 
     def toggle(self) -> None:
         """Start the session on screen, or stop it if it runs."""
@@ -227,11 +314,16 @@ class Icmp(State):
             else:
                 self.start(s.id)
 
-    def clear(self) -> None:
-        """Stop the session on screen and empty its results."""
-        if (s := self.session()) is not None:
+    def clear(self, sid: int | None = None) -> None:
+        """Stop that session, or the one on screen, and empty its results."""
+        if (s := self.session() if sid is None else self.find(sid)) is not None:
             self.stop(s.id)
-            self._put(s.id, rows=(), history=(), addr="", error="")
+            self._put(s.id, rows=(), history=(), addr="", error="", began=0.0, ended=0.0)
+
+    def _end(self, sid: int, **changes: Any) -> None:
+        self._put(sid, running=False, ended=time.time(), **changes)
+        if (s := self.find(sid)) is not None:
+            self._remember(s)
 
     # answers from the jobs: dropped when they raced with Stop, a restart or a close
 
@@ -252,17 +344,74 @@ class Icmp(State):
 
     def done(self, _result: None, *, sid: int, run: int) -> None:
         if self._live(sid, run):
-            self._put(sid, running=False)
+            self._end(sid)
 
     def failed(self, exc: Exception, *, sid: int, run: int) -> None:
         if (s := self.find(sid)) is not None and s.run == run:
-            self._put(sid, running=False)  # first: whatever the text, the tab gets its Start back
+            self._put(sid, running=False, ended=time.time())  # first: whatever the text, the tab gets Start back
             self._put(sid, error=jobs.describe(exc))
+            if (s := self.find(sid)) is not None:
+                self._remember(s)
+
+    # recent runs and saved targets
+
+    def _remember(self, s: Session) -> None:
+        """A finished run goes first in the recent list and replaces any older run of the same tool and target."""
+        entry = (s.tool, s.started[:MAX_TARGET], round(s.began or time.time()), s.summary)
+        rest = tuple(r for r in self.recent if r[:2] != entry[:2])
+        self.recent = (entry, *rest)[:MAX_RECENT]
+        self._store("recent", self.recent)
+
+    def reopen(self, entry: Any) -> None:
+        """Run a recent or saved (tool, target) again: in the tab on screen when it has no run, else in a new tab."""
+        if (pick := _entry(entry)) is None:
+            return
+        tool, target = pick
+        x = self.session()
+        if x is not None and x.fresh:
+            self._put(x.id, tool=tool, target=Field(target))
+        else:
+            before = self.current
+            self.open(tool, target)
+            if self.current == before:  # no room for a tab
+                return
+        self.start(self.current)
+
+    def _save_target(self, entry: Saved) -> None:
+        if entry in self.saved:
+            return
+        if len(self.saved) >= MAX_SAVED:
+            toast(f"At most {MAX_SAVED} saved targets", tone="warning")
+            return
+        self.saved = (*self.saved, entry)
+        self._store("saved", self.saved)
+
+    def save_current(self, sid: int | None = None) -> None:
+        """Save the target of that tab, or of the one on screen."""
+        if (x := self.session() if sid is None else self.find(sid)) is not None and (target := x.target.value.strip()):
+            self._save_target((x.tool, target[:MAX_TARGET]))
+
+    def unsave(self, entry: Any) -> None:
+        if (pick := _entry(entry)) in self.saved:
+            self.saved = tuple(x for x in self.saved if x != pick)
+            self._store("saved", self.saved)
+
+    def clear_recent(self) -> None:
+        self.recent = ()
+        self._store("recent", ())
+
+    def _store(self, key: str, value: Any) -> None:
+        if self.prefs is None:
+            return
+        try:
+            self.prefs.set(key, value)
+        except ValueError as exc:  # too big or not JSON: the values stay in memory
+            toast(f"Could not save {key}: {exc}", tone="destructive")
 
     # export
 
     def export_csv(self, sid: int | None = None) -> None:
-        """Ask where to save the session's results as CSV (native mode: ardor has no save dialog in --web)."""
+        """Ask where to save the session's results as CSV (a download in --web)."""
         if (s := self.session() if sid is None else self.find(sid)) is None or not s.rows:
             toast("Nothing to export yet", tone="warning")
             return
@@ -271,6 +420,7 @@ class Icmp(State):
     def write_csv(self, path: str, *, sid: int) -> None:
         if (s := self.find(sid)) is None:
             return
+        path = path if Path(path).suffix else f"{path}.csv"
         try:
             export.write_csv(path, export.table(s))
         except OSError as exc:
@@ -279,36 +429,49 @@ class Icmp(State):
         toast(f"Saved {path}", tone="success")
 
     def save_chart(self, sid: int | None = None) -> None:
-        """Save the session's chart as a PNG: ardor has no screenshot of a whole page while the app runs."""
         if (s := self.session() if sid is None else self.find(sid)) is None or s.tool not in CHARTS or not s.rows:
-            toast("No chart on this page yet", tone="warning")
+            toast("No chart in this tab yet", tone="warning")
             return
         export_chart(f"chart-{s.id}", name=f"icmpx-{s.tool}-{s.id}.png")
 
-    # app
+    def save_page(self) -> None:
+        """A PNG of the whole window (desktop app only)."""
+        save_file(Icmp.write_page, name="icmpx.png", types=("PNG image (*.png)",))
 
-    def go(self, page: str) -> None:
-        navigate(page)
+    def write_page(self, path: str) -> None:
+        # in --web ardor raises NotImplementedError when the picture is taken and shows it as an error
+        export_page(path if path.lower().endswith(".png") else f"{path}.png", on_done=Icmp.page_saved)
+
+    def page_saved(self, path: str) -> None:
+        toast(f"Saved {path}", tone="success")
+
+    # app
 
     def set_mode(self, mode: str) -> None:
         match mode:  # the value comes from the page
             case "light" | "dark" | "system":
                 self.theme = mode
-                set_theme(mode)
+                set_theme(mode)  # ardor keeps it in the store
             case _:
                 pass
 
+    def set_setting(self, value: Any, *, name: str) -> None:
+        if name in SETTINGS:
+            setattr(self, name, value)  # `Number` has clamped it to its range
+            self._store("settings", {key: getattr(self, key) for key in SETTINGS})
+
     def toggle_sidebar(self) -> None:
-        self.collapsed = not self.collapsed
+        self.set_sidebar(not self.collapsed)
 
     def set_sidebar(self, collapsed: bool) -> None:
         self.collapsed = bool(collapsed)
+        self._store("collapsed", self.collapsed)
 
     def show_help(self) -> None:
         self.help = True
 
-    def set_interval(self, value: float, *, sid: int) -> None:
-        self._put(sid, interval=value)  # `Number` has clamped it to its range
+    def show_settings(self) -> None:
+        self.settings = True
 
     def shutdown(self) -> None:
         for s in self.sessions:
@@ -317,3 +480,65 @@ class Icmp(State):
     def quit(self) -> None:
         self.shutdown()  # quit_app skips on_close
         quit_app()
+
+
+def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
+    """The state with what the store kept; the state's own values where it kept nothing. Anything malformed is
+    dropped and a number out of range is brought back into it: a broken file is never fatal."""
+    latest = time.time() + DAY_S  # a run time past this is not real
+    stored = prefs.get("settings", {})
+    settings = {k: _setting(k, v) for k, v in stored.items() if k in SETTINGS} if isinstance(stored, dict) else {}
+    recent = tuple(
+        (tool, target, when, summary)
+        for tool, target, when, summary in _rows(prefs.get("recent", list(state.recent)), 4)
+        if tool in TOOLS
+        and isinstance(target, str)
+        and _number(when)
+        and 0 <= when <= latest
+        and isinstance(summary, str)
+    )[:MAX_RECENT]
+    saved = tuple(
+        (tool, target)
+        for tool, target in _rows(prefs.get("saved", list(state.saved)), 2)
+        if tool in TOOLS and isinstance(target, str)
+    )[:MAX_SAVED]
+    collapsed = prefs.get("collapsed", state.collapsed) is True
+    mode = theme if theme in THEMES else state.theme
+    changes = {k: v for k, v in settings.items() if v is not None}
+    s = state.set(prefs=prefs, recent=recent, saved=saved, collapsed=collapsed, theme=mode, **changes)
+    options = {name: getattr(s, setting) for name, setting in OPTIONS.items()}
+    return s.set(sessions=tuple(x.set(**options) if not x.run else x for x in s.sessions))
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def entry_key(tool: str, target: str) -> str:
+    """A key for a recent or saved row that follows the entry, not its place in the list."""
+    return f"{tool}-{zlib.crc32(target.encode()):08x}"
+
+
+def _entry(value: Any) -> Saved | None:
+    """A (tool, target) sent by a sidebar row or the palette, or None."""
+    if not isinstance(value, list | tuple) or len(value) != 2:
+        return None
+    tool, target = value
+    return (tool, target) if isinstance(tool, str) and tool in TOOLS and isinstance(target, str) else None
+
+
+def _setting(name: str, value: Any) -> Any:
+    """A stored setting in the type and range the dialog gives it, or None."""
+    if name == "resolve_names":
+        return value if isinstance(value, bool) else None
+    if not _number(value):
+        return None
+    low, high = RANGES[name]
+    kind = type(getattr(Icmp(), name))
+    return kind(min(max(value, low), high))
+
+
+def _rows(value: Any, width: int) -> list[list[Any]]:
+    return (
+        [row for row in value if isinstance(row, list | tuple) and len(row) == width] if isinstance(value, list) else []
+    )

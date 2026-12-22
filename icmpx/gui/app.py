@@ -1,83 +1,106 @@
-"""The frame (menu bar on top, sidebar of tool pages, header with the palette trigger and theme toggle) and the App."""
+"""The frame: menu bar on top, the sidebar of saved and recent runs, one workspace of tabs, a quiet status bar."""
+
+from importlib.metadata import PackageNotFoundError, version
 
 from ardor import (
     App,
+    Button,
     Column,
     Dialog,
-    Header,
-    NavItem,
-    Outlet,
-    Page,
     Row,
-    SearchButton,
     Shortcuts,
-    Sidebar,
-    SidebarFooter,
-    SidebarGroup,
-    SidebarTrigger,
     Spacer,
-    ThemeToggle,
+    StatusBar,
+    Text,
+    Workspace,
+    WorkspaceTab,
+    lazy,
 )
 
-from .commands import KEYS, PALETTE_KEY, SETTINGS_KEY, SHORTCUTS, menu_bar, palette
-from .pages import mtr_page, ping_page, trace_page
-from .settings import settings_page
-from .state import MAX_SESSIONS, TOOLS, Icmp
+from . import jobs
+from .commands import KEYS, SHORTCUTS, menu_bar, palette
+from .settings import settings_dialog
+from .sidebar import sidebar
+from .state import MAX_SESSIONS, TOOLS, Icmp, restore
+from .tab import tab_view
 
-PAGES = {"ping": ping_page, "trace": trace_page, "mtr": mtr_page, "settings": settings_page}
+# ardor keeps prefs.json in icmpx/ under ~/.config, %APPDATA% or ~/Library/Application Support
+STORE = "icmpx"
 # every running ping or MTR holds a pool thread for as long as it runs: room for all tabs, plus a few spare
-JOB_THREADS = len(TOOLS) * MAX_SESSIONS + 4
-MENUBAR_CSS = ".ui-menubar { border: 0; box-shadow: none; background: transparent; }"  # a thin strip, no box
-CHART_DARK = {"chart-1": "oklch(0.623 0.214 259.815)"}  # the default first series blue is too dim on dark
-
-
-def _sidebar(s: Icmp):
-    with Sidebar(title="icmpx", subtitle="ICMP tools", icon="radio-tower", collapsed=s.collapsed):
-        with SidebarGroup("Tools"):
-            for tool, (title, icon, _) in TOOLS.items():
-                live = sum(x.running for x in s.sessions if x.tool == tool)
-                yield NavItem(title, icon=icon, to=tool, badge=f"{live} live" if live else None, key=f"nav-{tool}")
-        yield SidebarFooter(NavItem("Settings", icon="settings", to="settings"))
+JOB_THREADS = MAX_SESSIONS + 4
+# no decorative boxes: a thin menu strip, an empty tab without a dashed frame
+CSS = [".ui-menubar { border: 0; box-shadow: none; background: transparent; }", ".ui-ws-doc .ui-empty { border: 0; }"]
 
 
 def shell(s: Icmp):
     with Column(gap=0, grow=True):
         yield menu_bar(s)
         with Row(gap=0, grow=True, align="stretch"):
-            yield _sidebar(s)
-            yield _page()
+            yield sidebar(s)
+            with Column(gap=0, grow=True):
+                yield workspace(s)
+                yield status_bar(s)
     yield palette(s)
-    with Dialog(open=Icmp.help, title="Keyboard shortcuts", description=f"Settings ({SETTINGS_KEY}) lists them too."):
+    yield settings_dialog(s)
+    with Dialog(open=Icmp.help, title="Keyboard shortcuts", description="Plain keys do nothing while typing."):
         yield Shortcuts(SHORTCUTS)
 
 
-def _page():
-    with Page():
-        with Header(pad=0):  # the trigger lines up with the page content
-            yield SidebarTrigger(Icmp.collapsed)
-            yield Spacer()
-            yield SearchButton("Commands...", shortcut=PALETTE_KEY)
-            yield ThemeToggle(on_change=Icmp.set_mode, key="theme-toggle")
-        yield Outlet()
+def workspace(s: Icmp) -> Workspace:
+    tabs = [
+        WorkspaceTab(str(x.id), x.started or x.target.value.strip() or "New", icon=TOOLS[x.tool][1], dirty=x.running)
+        for x in s.sessions
+    ]
+    return Workspace(
+        s.tabs,
+        *(lazy(tab_view, x, key=str(x.id)) for x in s.sessions),
+        tabs=tabs,
+        on_change=Icmp.set_tabs,
+        empty="No tab open. Press N or New tab in the sidebar.",
+        variant="flush",
+        key="tabs",
+        grow=True,
+    )
 
 
-def build_app(state: Icmp | None = None) -> App[Icmp]:
+def status_bar(s: Icmp) -> StatusBar:
+    running = sum(x.running for x in s.sessions)
+    return StatusBar(
+        Text(f"{running} running" if running else "Idle", size="sm", muted=True, key="running"),
+        Spacer(),
+        Text(f"ICMP: {s.socket_mode}", size="sm", muted=True),
+        Text(f"icmpx {s.version}", size="sm", muted=True),
+        Button(icon="settings", on_click=Icmp.show_settings, variant="ghost", size="sm", tooltip="Settings (,)"),
+        key="status",
+    )
+
+
+def _version() -> str:
+    try:
+        return version("icmpx")
+    except PackageNotFoundError:
+        return "dev"
+
+
+def build_app(state: Icmp | None = None, store: str | None = None) -> App[Icmp]:
+    """The app; `store` names the folder the user's choices are kept in (None: in memory, as tests want)."""
     state = state or Icmp()
-    return App(
+    app = App(
         state,
-        pages=PAGES,
-        layout=shell,
+        shell,
         title="icmpx",
         theme=state.theme,
         keys=KEYS,
         on_close=Icmp.shutdown,
-        tokens_dark=CHART_DARK,
-        css=[MENUBAR_CSS],
+        css=CSS,
         workers=JOB_THREADS,
         size=(1200, 800),
+        store=store,
     )
+    app.state = restore(state, app.prefs, app.theme).set(socket_mode=jobs.socket_mode(), version=_version())
+    return app
 
 
 def run() -> None:
     """Open the desktop app. ardor reads `--web` and its other flags from the command line by itself."""
-    build_app().run()
+    build_app(store=STORE).run()

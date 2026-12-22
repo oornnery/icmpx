@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
+import json
 import math
 import socket
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -15,16 +18,16 @@ from tuitela import Field, Text, render
 from tuitela.testing import Click, Tester
 
 from icmpx import Reply
-from icmpx._models import ECHO_REPLY, TIME_EXCEEDED
-from icmpx.tui import app, jobs, report, settings, update, view
-from icmpx.tui.state import MAX_TABS, Mtr, Ping, Prefs, State, Trace
+from icmpx._models import ECHO_REPLY, TIME_EXCEEDED, Stats
+from icmpx.tui import app, jobs, report, settings, store, update, view
+from icmpx.tui.state import MAX_SAVED, MAX_TABS, Entry, Mtr, Opts, Ping, Prefs, State, Trace
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 Answer = Callable[[str, int, int], Reply]  # (target, ttl, how many probes this client sent) -> reply
 BAD_HOST = "bad.host"
-LOCAL = Ping(host=Field("127.0.0.1"), interval=Field("0.2"))
+LOCAL = Ping(host=Field("127.0.0.1"), opts=Opts(interval=Field("0.2")))
 TARGET = Field("192.0.2.1")
 
 
@@ -102,7 +105,7 @@ def test_starting_a_ping_fills_the_table_and_summary(fake: Callable[..., list[An
     screen = t.screen()
     [(host, tally)] = t.model.tool.tallies
     assert (host, tally.stats.sent) == ("127.0.0.1", 3)
-    assert "3 sent, 3 received, 0% loss" in screen  # one host reads as a plain ping
+    assert "1 host · 3/3 received · 0% loss · min/avg/max 1.50/1.50/1.50 ms" in screen  # the status strip
     assert "Network is unreachable" in screen  # the fake ran out: the error shows, the app goes on
     assert not t.model.tool.running  # its only host failed: the run is over
     t.click("start-0")  # the Start button is back
@@ -144,11 +147,11 @@ def test_ping_keeps_one_row_per_host_and_a_bad_host_does_not_stop_the_others(
 @pytest.mark.parametrize("interval", ["0.1", "10.5"])
 def test_an_interval_out_of_range_is_refused(fake: Callable[..., list[Any]], interval: str) -> None:
     clients = fake()
-    t = drive(one(Ping(interval=Field(interval))))
+    t = drive(one(Ping(opts=Opts(interval=Field(interval)))))
 
     t.click("start-0")
 
-    assert "interval between 0.2 and 10.0 s" in t.screen()
+    assert "interval (s): between 0.2 and 10" in t.screen()
     assert not clients
 
 
@@ -196,7 +199,7 @@ def test_mtr_drops_hops_deeper_than_the_target(fake: Callable[..., list[Any]]) -
 def test_mtr_skips_reverse_dns_when_it_is_off(fake: Callable[..., list[Any]]) -> None:
     fake(route, limit=3)
 
-    t = drive(one(Mtr(host=TARGET), prefs=Prefs(dns=False)))
+    t = drive(one(Mtr(host=TARGET, opts=Opts(dns=False))))
     t.click("start-0")
 
     assert [h.name for h in t.model.tool.hops] == ["", "", ""]
@@ -370,6 +373,7 @@ def test_sessions_run_side_by_side_and_closing_a_tab_stops_only_its_job(fake: Ca
 
     async def script(pilot: Any) -> None:
         await pilot.press("ctrl+r")  # the Ping in tab 1
+        await pilot.pause(0.1)  # its client first: `closed` lists them in that order
         await pilot.press("alt+m")
         await pilot.press("ctrl+r")  # the MTR in tab 2
         await pilot.pause(0.4)
@@ -399,6 +403,7 @@ def test_quit_is_a_command_with_its_key() -> None:
     t = drive()
 
     t.press("ctrl+p")
+    t.type("quit")
     assert "ctrl+q" in t.screen()
     assert "quit" in t.screen()
     t.press("esc")
@@ -444,9 +449,21 @@ def test_a_setting_changes_what_the_job_uses(fake: Callable[..., list[Any]]) -> 
     _edit(t, "2.5", "100")
     t.click("save")
     t.press("ctrl+r")
+    assert (clients[0].timeout, clients[0].sizes) == (1.0, [0])  # the open tab keeps its options
+
+    t.press("alt+t", "ctrl+r")
 
     assert t.model.prefs.timeout == 2.5
-    assert (clients[0].timeout, clients[0].sizes) == (2.5, [100])
+    assert (clients[-1].timeout, clients[-1].sizes[0]) == (2.5, 100)
+
+
+def test_a_tab_runs_with_its_own_options(fake: Callable[..., list[Any]]) -> None:
+    clients = fake(limit=1)
+    t = drive(one(LOCAL.set(opts=Opts(timeout=Field("0.5"), size=Field("64"))), prefs=Prefs(timeout=3.0)))
+
+    t.press("ctrl+r")
+
+    assert (clients[0].timeout, clients[0].sizes) == (0.5, [64])
 
 
 def test_an_out_of_range_setting_is_refused() -> None:
@@ -456,7 +473,7 @@ def test_an_out_of_range_setting_is_refused() -> None:
     _edit(t, "0")
     t.click("save")
 
-    assert "probe timeout (s): between 0.01 and 10" in t.screen()
+    assert "timeout (s): between 0.1 and 10" in t.screen()
     assert t.dialog is not None
     assert t.model.prefs == Prefs()
 
@@ -525,7 +542,7 @@ def test_a_run_moves_the_focus_to_stop_and_back_to_the_hosts_when_it_ends() -> N
 
 
 def test_sorting_a_table_does_not_reach_the_table_of_another_tab() -> None:
-    t = drive(State(tabs=(Ping(), Trace(id=1)), next_id=2))
+    t = drive(State(tabs=(Ping(started=1.0, ended=2.0), Trace(id=1, started=1.0, ended=2.0)), next_id=2))
     lines = t.screen().splitlines()
     row = next(i for i, line in enumerate(lines) if "stdev" in line)
 
@@ -588,16 +605,16 @@ def test_long_jobs_leave_the_shared_thread_pool_to_the_report(
     assert list(tmp_path.glob("icmpx-trace-*.csv"))
 
 
-def test_saving_the_settings_keeps_the_interval_of_each_open_tab() -> None:
-    m = State(tabs=(Ping(interval=Field("0.2")), Ping(id=1, interval=Field("5"))), next_id=2)
+def test_saving_the_settings_keeps_the_options_of_each_open_tab() -> None:
+    m = State(tabs=(Ping(opts=Opts(interval=Field("0.2"))), Ping(id=1, opts=Opts(interval=Field("5")))), next_id=2)
 
-    m = update.applied(m, Prefs(dns=False, interval=2.0))
+    m, _ = update.applied(m, Prefs(dns=False, interval=2.0))  # ty: ignore[not-iterable]
 
-    assert [s.interval.value for s in m.tabs if isinstance(s, Ping)] == ["0.2", "5"]
-    result = update.new_tab(m, "ping")
+    assert [s.opts.interval.value for s in m.tabs] == ["0.2", "5"]
+    result = update.new_tab(m, "mtr")
     assert isinstance(result, tuple)
-    assert isinstance(result[0].tool, Ping)
-    assert result[0].tool.interval.value == "2"
+    assert result[0].tool.opts.interval.value == "2"
+    assert not result[0].tool.opts.dns
 
 
 def test_the_ping_that_replaces_the_last_tab_takes_the_settings_interval() -> None:
@@ -606,7 +623,7 @@ def test_the_ping_that_replaces_the_last_tab_takes_the_settings_interval() -> No
     t.press("alt+w")
 
     assert isinstance(t.model.tool, Ping)
-    assert t.model.tool.interval.value == "2.5"
+    assert t.model.tool.opts.interval.value == "2.5"
 
 
 def grows(target: str, ttl: int, n: int) -> Reply:
@@ -666,3 +683,234 @@ def test_clear_stops_a_running_tab_first() -> None:
     t.press("ctrl+l")
 
     assert (t.model.tool.running, t.model.tool.started, t.model.tool.tallies) == (False, 0.0, ())
+
+
+# ------------------------------------------------------------ history, saved targets, the store, the layout
+
+
+def test_a_run_that_ends_goes_first_in_the_history_and_into_the_file(
+    fake: Callable[..., list[Any]], tmp_path: Path
+) -> None:
+    fake(limit=2)
+    file = tmp_path / "tui.json"
+    old = Entry(kind="ping", target="127.0.0.1", when=1.0)
+    t = drive(one(LOCAL, history=(old, Entry(kind="mtr", target="x")), store=str(file)))
+
+    t.click("start-0")
+
+    [first, second] = t.model.history  # the older run of the same target gave way
+    assert (first.kind, first.target, first.loss, first.avg) == ("ping", "127.0.0.1", 0.0, 1.5)
+    assert second.target == "x"
+    assert store.load(file, State()).history == t.model.history
+
+
+def test_the_store_keeps_the_defaults_when_the_file_is_missing_or_broken(tmp_path: Path) -> None:
+    assert store.load(tmp_path / "none.json", State()).history == ()
+    broken = tmp_path / "broken.json"
+    broken.write_text('{"history": [{"kind": "rm", "target": 1}, {"kind": "mtr", "target": "a"}], "prefs": '
+                      '{"timeout": 99, "hops": 12, "dns": "no"}, "theme": 3', encoding="utf-8")  # fmt: skip
+    assert store.load(broken, State()) == State(store=str(broken))  # not JSON at all
+    broken.write_text(broken.read_text(encoding="utf-8") + "}", encoding="utf-8")
+
+    m = store.load(broken, State())
+
+    assert [(e.kind, e.target) for e in m.history] == [("mtr", "a")]
+    assert (m.prefs.timeout, m.prefs.hops, m.prefs.dns, m.theme) == (1.0, 12, True, "")
+
+
+def test_settings_theme_and_pins_survive_a_restart(tmp_path: Path) -> None:
+    file = tmp_path / "icmpx" / "tui.json"
+    m = State(store=str(file), tabs=(Mtr(host=TARGET),))
+    m, _ = update.pin(m)  # ty: ignore[not-iterable]
+    m, _ = update.themed(m, "nord")  # ty: ignore[not-iterable]
+    m, _ = update.applied(m, Prefs(hops=9))  # ty: ignore[not-iterable]
+    store.save(m.store, store.dump(m))
+
+    t = Tester(app.make(None, file), (100, 30), cmds=True)
+
+    assert [(e.kind, e.target) for e in t.model.saved] == [("mtr", "192.0.2.1")]
+    assert (t.model.theme, t.model.prefs.hops, t.model.tool.opts.hops.value) == ("nord", 9, "9")
+
+
+def test_pinning_twice_forgets_the_target() -> None:
+    t = drive(one(Ping(host=Field("192.0.2.1,  192.0.2.2"))))
+
+    t.press("alt+s")
+    assert [e.target for e in t.model.saved] == ["192.0.2.1 192.0.2.2"]
+    t.press("alt+s")
+
+    assert t.model.saved == ()
+
+
+def test_the_tool_of_a_tab_changes_until_it_runs() -> None:
+    t = drive(one(Ping(host=Field("192.0.2.1 192.0.2.2"), opts=Opts(timeout=Field("3")))))
+
+    t.press("ctrl+o")
+
+    assert isinstance(t.model.tool, Trace)
+    assert (t.model.tool.id, t.model.tool.host.value, t.model.tool.opts.timeout.value) == (0, "192.0.2.1", "3")
+    t.press("ctrl+o", "ctrl+o")
+    assert isinstance(t.model.tool, Ping)
+    t = drive(one(Ping(started=1.0)))
+    t.press("ctrl+o")
+    assert isinstance(t.model.tool, Ping)  # it ran: its results belong to its tool
+
+
+def test_a_history_entry_runs_in_the_open_tab_until_it_has_run(fake: Callable[..., list[Any]]) -> None:
+    fake(route, limit=3)
+    entry = Entry(kind="mtr", target="192.0.2.1")
+    t = drive(one(Ping(), history=(entry,), side=True))
+    assert t.focus == ("tabs", 0, "host")
+
+    t.press("ctrl+b")  # closes the panel: it was open
+    t.press("ctrl+b")
+    assert t.focus == ("history",)
+    t.press("down", "enter")
+
+    assert [(s.kind, s.target) for s in t.model.tabs] == [("mtr", "192.0.2.1")]
+    t.press("ctrl+b", "ctrl+b", "enter")  # the MTR ran: the next run gets a tab of its own
+    assert [s.kind for s in t.model.tabs] == ["mtr", "mtr"]
+
+
+def test_a_fresh_tab_offers_targets_and_keys_instead_of_empty_results(fake: Callable[..., list[Any]]) -> None:
+    fake(limit=1)
+    t = drive(one(Ping(), saved=(Entry(kind="ping", target="192.0.2.9"), Entry(kind="mtr", target="192.0.2.8"))))
+    screen = t.screen()
+    assert "192.0.2.9" in screen
+    assert "192.0.2.8" not in screen  # another tool's target
+    assert "ctrl+o" in screen
+    assert "stdev" not in screen
+
+    t.click("try-0")
+
+    assert t.model.tool.target == "192.0.2.9"
+
+
+@pytest.mark.parametrize(("width", "side", "beside"), [(100, False, False), (130, True, False), (160, True, True)])
+def test_the_layout_follows_the_width(width: int, side: bool, beside: bool) -> None:
+    replies = tuple(Reply("192.0.2.1", n, addr="192.0.2.1", rtt=1.0, type=ECHO_REPLY) for n in range(3))
+    tally = update.Tally(addr="192.0.2.1", stats=functools.reduce(Stats.add, replies, Stats()))
+    s = Ping(started=1.0, ended=2.0, target="192.0.2.1", tallies=(("192.0.2.1", tally),), history=(replies,))
+    t = Tester(app.make(one(s)), (width, 30), cmds=True)
+
+    assert t.model.side_open is side
+    lines = t.screen().splitlines()
+    row = next(i for i, line in enumerate(lines) if "stdev" in line)
+    assert ("rtt ms" in lines[row - 1]) is beside  # the chart's panel starts on the table's panel row
+
+
+def test_the_names_switch_of_a_tab_turns_hop_names_off(fake: Callable[..., list[Any]]) -> None:
+    fake(route, limit=3)
+    t = drive(one(Mtr(host=TARGET)))
+
+    t.click("names-0")
+    t.press("ctrl+r")
+
+    assert not t.model.tool.opts.dns
+    assert [h.name for h in t.model.tool.hops] == ["", "", ""]
+
+
+def test_an_unknown_theme_or_look_in_the_file_is_dropped(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    file.write_text('{"theme": "no-such-theme", "looks": {"border": "rounded", "grid": "zigzag", "colors": "16"}}',
+                    encoding="utf-8")  # fmt: skip
+
+    t = Tester(app.make(None, file), (100, 30), cmds=True)  # starts: an unknown theme name used to crash it
+
+    assert (t.model.theme, t.model.looks) == ("", (("border", "rounded"),))
+
+
+def test_numbers_out_of_range_in_the_file_are_dropped(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    item = '{"kind": "ping", "target": "%s", "when": %s, "loss": %s, "avg": %s}'
+    rows = [item % ("a", "NaN", "1" + "0" * 400, "Infinity"), item % ("b", "9e15", "150", "-1"), item % ("c", 5, 2, 3)]
+    file.write_text(f'{{"history": [{", ".join(rows)}]}}', encoding="utf-8")
+
+    m = store.load(file, State())
+
+    assert [(e.target, e.when, e.loss, e.avg) for e in m.history] == [
+        ("a", 0.0, None, None), ("b", 0.0, None, None), ("c", 5.0, 2.0, 3.0)
+    ]  # fmt: skip
+    assert view.entry_line(m.history[0]).startswith("Ping  a")
+
+
+def test_writes_from_many_threads_never_overlap(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    m = store.load(file, State()).set(history=tuple(Entry(target=f"h{i}", when=float(i)) for i in range(50)))
+    data = store.dump(m)
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda _: store.save(str(file), data), range(200)))  # each would raise on a shared temp file
+
+    assert len(store.load(file, State()).history) == 50
+    assert [p.name for p in tmp_path.iterdir()] == ["tui.json"]
+
+
+def test_two_instances_keep_each_others_pins_and_removals(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    a = store.load(file, State(tabs=(Ping(host=Field("192.0.2.1")),)))
+    other = {"saved": [{"kind": "ping", "target": "192.0.2.2"}], "history": [{"kind": "mtr", "target": "x"}]}
+    file.write_text(json.dumps(other), encoding="utf-8")  # another instance wrote meanwhile
+
+    a, _ = update.pin(a)  # ty: ignore[not-iterable]
+    store.save(str(file), store.dump(a))
+    on_disk = json.loads(file.read_text(encoding="utf-8"))
+    assert [e["target"] for e in on_disk["saved"]] == ["192.0.2.1", "192.0.2.2"]
+    assert [e["target"] for e in on_disk["history"]] == ["x"]
+
+    a, _ = update.pin(a)  # ty: ignore[not-iterable]  # unpinned here: it must not come back from the file
+    store.save(str(file), store.dump(a))
+
+    assert [e["target"] for e in json.loads(file.read_text(encoding="utf-8"))["saved"]] == ["192.0.2.2"]
+
+
+def test_a_pin_past_the_cap_is_refused() -> None:
+    saved = tuple(Entry(target=f"192.0.2.{i}") for i in range(MAX_SAVED))
+    t = drive(one(Ping(host=Field("198.51.100.1")), saved=saved))
+
+    t.press("alt+s")
+
+    assert t.model.saved == saved
+    assert any("unpin one first" in toast for toast in t.toasts)
+
+
+def test_changing_the_tool_keeps_the_run_count() -> None:
+    t = drive(one(Ping(run=4)))
+
+    t.press("ctrl+o")
+
+    assert (t.model.tool.kind, t.model.tool.run) == ("trace", 4)
+
+
+def test_clear_history_keeps_the_pins(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    m = State(store=str(file), history=(Entry(target="a", when=1.0),), saved=(Entry(target="b"),))
+    t = drive(m)
+
+    t.press("alt+h")
+
+    assert (t.model.history, [e.target for e in t.model.saved]) == ((), ["b"])
+    assert store.load(file, State()).history == ()
+
+
+def test_the_look_is_kept_when_the_settings_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(update, "look", SimpleNamespace(border="rounded", tabs="pill", input="plain", grid="none"))
+
+    m, _ = update.applied(State())  # ty: ignore[not-iterable]  # Cancel: the look still applied as it changed
+
+    assert dict(m.looks) == {"border": "rounded", "tabs": "pill", "input": "plain", "grid": "none"}
+    assert store.dump(m)["looks"]["input"] == "plain"
+
+
+@pytest.mark.parametrize(
+    ("platform", "xdg", "expected"),
+    [("linux", "relative/dir", ".config/icmpx"), ("linux", "", ".config/icmpx"),
+     ("darwin", "/x", "Library/Application Support/icmpx")],
+)  # fmt: skip
+def test_the_store_file_lives_in_the_platforms_config_dir(
+    monkeypatch: pytest.MonkeyPatch, platform: str, xdg: str, expected: str
+) -> None:
+    monkeypatch.setattr(store.sys, "platform", platform)
+    monkeypatch.setenv("XDG_CONFIG_HOME", xdg)
+
+    assert store.path() == store.Path.home() / expected / "tui.json"

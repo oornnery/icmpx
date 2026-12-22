@@ -1,4 +1,4 @@
-"""Keyboard shortcuts, the menu bar and the Ctrl+K command palette, from the same items.
+"""Keyboard shortcuts, the menu bar and the Ctrl+K command palette, from one command table.
 
 Shortcuts without Ctrl are plain keys: ardor leaves them to a focused field or an open dialog, so they never fire
 while typing. Ctrl+K (Cmd+K) is the palette's own key in ardor.
@@ -19,7 +19,9 @@ from ardor import (
     MenuSub,
 )
 
-from .state import CHARTS, MAX_SESSIONS, THEMES, TOOLS, Icmp
+from .state import CHARTS, MAX_SESSIONS, THEMES, TOOLS, Icmp, entry_key
+
+PROJECT_URL = "https://github.com/oornnery/icmpx"
 
 PALETTE_KEY = "ctrl+k"
 TOGGLE_KEY = "s"
@@ -32,7 +34,7 @@ QUIT_KEY = "ctrl+q"
 KEYS = {str(n): partial(Icmp.jump, index=n - 1) for n in range(1, MAX_SESSIONS + 1)} | {
     TOGGLE_KEY: Icmp.toggle,
     NEW_KEY: Icmp.open_like_current,
-    SETTINGS_KEY: partial(Icmp.go, page="settings"),
+    SETTINGS_KEY: Icmp.show_settings,
     SIDEBAR_KEY: Icmp.toggle_sidebar,
     CLOSE_KEY: Icmp.close,
     NATIVE_CLOSE_KEY: Icmp.close,
@@ -47,10 +49,11 @@ def _show(key: str) -> str:
 
 
 SHORTCUTS = {
-    "Sessions": [
-        (f"1 ... {MAX_SESSIONS}", "Go to a tab of the current tool"),
-        (NEW_KEY, "New session of the current tool"),
-        (TOGGLE_KEY, "Start or stop the current session"),
+    "Tabs": [
+        ("Enter", "Start, in the target field"),
+        (TOGGLE_KEY, "Start or stop the current tab"),
+        (f"1 ... {MAX_SESSIONS}", "Go to a tab"),
+        (NEW_KEY, "New tab with the same tool"),
         (CLOSE_KEY, "Close the current tab"),
         (NATIVE_CLOSE_KEY, "Close the current tab (desktop window only)"),
     ],
@@ -63,15 +66,27 @@ SHORTCUTS = {
 }
 
 
-def _go(s: Icmp) -> list[MenuItem]:
-    """The pages, then every open session."""
-    pages = [MenuItem(title, to=tool, icon=icon, key=f"page-{tool}") for tool, (title, icon, _) in TOOLS.items()]
-    sessions = [MenuItem(x.label, Icmp.show, value=x.id, icon=TOOLS[x.tool][1], key=f"go-{x.id}") for x in s.sessions]
-    return pages + sessions
+RECENT_IN_PALETTE = 10
+
+
+def _go(s: Icmp) -> list[MenuItem | MenuLabel]:
+    """Every open tab, then the latest runs."""
+    tabs = [MenuItem(x.label, Icmp.show, value=x.id, icon=TOOLS[x.tool][1], key=f"go-{x.id}") for x in s.sessions]
+    recent = [
+        MenuItem(
+            f"{TOOLS[tool][0]} {target}",
+            Icmp.reopen,
+            value=[tool, target],
+            icon=TOOLS[tool][1],
+            key=f"recent-{entry_key(tool, target)}",
+        )
+        for tool, target, _, _ in s.recent[:RECENT_IN_PALETTE]
+    ]
+    return [MenuLabel("Tabs"), *tabs, *([MenuLabel("Recent"), *recent] if recent else [])]
 
 
 def _session_items(s: Icmp) -> tuple[list[Entry], list[Entry]]:
-    """File and Tools entries for the session on screen; none when no session is."""
+    """File and Session entries for the tab on screen; none when no tab is."""
     x = s.session()
     if x is None:
         return [], []
@@ -80,7 +95,10 @@ def _session_items(s: Icmp) -> tuple[list[Entry], list[Entry]]:
         file.append(MenuItem("Export results as CSV", Icmp.export_csv, icon="download", key="export"))
         if x.tool in CHARTS:
             file.append(MenuItem("Save chart as PNG", Icmp.save_chart, icon="image-down", key="chart"))
-    file.append(MenuItem("Close tab", Icmp.close, icon="x", shortcut=_show(CLOSE_KEY), key="close"))
+    file += [
+        MenuItem("Save target", Icmp.save_current, icon="star", key="save-target"),
+        MenuItem("Close tab", Icmp.close, icon="x", shortcut=_show(CLOSE_KEY), key="close"),
+    ]
     tools: list[Entry] = [
         MenuItem(
             "Stop" if x.running else "Start",
@@ -90,7 +108,7 @@ def _session_items(s: Icmp) -> tuple[list[Entry], list[Entry]]:
             key="toggle",
         ),
         MenuItem("Clear results", Icmp.clear, icon="eraser", key="clear"),
-        MenuItem(f"New {x.title} session", Icmp.open_like_current, icon="plus", shortcut=_show(NEW_KEY), key="again"),
+        MenuItem(f"New {x.title} tab", Icmp.open_like_current, icon="plus", shortcut=_show(NEW_KEY), key="again"),
     ]
     return file, tools
 
@@ -103,6 +121,9 @@ def menus(s: Icmp) -> dict[str, list[Entry]]:
         "File": [
             MenuSub("New", new, icon="plus"),
             *([MenuSeparator(), *file] if file else []),
+            MenuItem("Save window as PNG", Icmp.save_page, icon="camera", key="page"),
+            MenuSeparator(),
+            MenuItem("Settings", Icmp.show_settings, icon="settings", shortcut=_show(SETTINGS_KEY), key="settings"),
             MenuSeparator(),
             MenuItem("Quit", Icmp.quit, icon="log-out", shortcut=_show(QUIT_KEY), destructive=True, key="quit"),
         ],
@@ -110,10 +131,13 @@ def menus(s: Icmp) -> dict[str, list[Entry]]:
             MenuRadio(s.theme, [(mode, mode.title()) for mode in THEMES], Icmp.set_mode),
             MenuSeparator(),
             MenuCheck("Collapsed sidebar", s.collapsed, Icmp.set_sidebar, icon="panel-left"),
-            MenuItem("Settings", to="settings", icon="settings", shortcut=_show(SETTINGS_KEY), key="settings"),
+            MenuItem("Clear recent runs", Icmp.clear_recent, icon="history", disabled=not s.recent, key="clear-recent"),
         ],
-        **({"Tools": tools} if tools else {}),
-        "Help": [MenuItem("Keyboard shortcuts", Icmp.show_help, icon="keyboard", key="help")],
+        **({"Session": tools} if tools else {}),
+        "Help": [
+            MenuItem("Keyboard shortcuts", Icmp.show_help, icon="keyboard", key="help"),
+            MenuItem("Project page", href=PROJECT_URL, icon="external-link", key="project"),
+        ],
     }
 
 
@@ -146,7 +170,9 @@ def _flat(entry: Entry) -> list[MenuItem]:
 
 
 def palette(s: Icmp):
-    items: list[MenuItem | MenuLabel] = [MenuLabel("Go to"), *_go(s)]
+    items: list[MenuItem | MenuLabel] = _go(s)
     for name, entries in menus(s).items():
         items += [MenuLabel(name), *(item for entry in entries for item in _flat(entry))]
-    yield CommandPalette(open=Icmp.palette, placeholder="Type a command or a session...", key="palette", items=items)
+    yield CommandPalette(
+        open=Icmp.palette, placeholder="Type a command, a tab or a recent run...", key="palette", items=items
+    )
