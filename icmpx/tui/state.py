@@ -58,6 +58,7 @@ class Ping(Tool):
 class Multi(Tool):
     hosts: Field = Field("1.1.1.1 8.8.8.8 127.0.0.1")
     tallies: tuple[tuple[str, Tally], ...] = ()
+    history: tuple[tuple[Reply, ...], ...] = ()  # one line of the chart per host, in the order of `tallies`
 
 
 class Trace(Tool):

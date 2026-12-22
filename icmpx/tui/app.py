@@ -14,9 +14,10 @@ from .view import save_report, view
 
 THEME_KEY = "ctrl+t"
 PALETTE_KEY = "ctrl+p"
+HELP_KEY = "?"  # the library's help; text inside a field, so f1 opens the keys dialog from anywhere
 QUIT_KEYS = ("q", "ctrl+c")  # q only when no field has the focus: it is text there
 # the App's own keys: the palette lists them itself, the keys dialog needs them spelled out
-APP_KEYS = ((PALETTE_KEY, "commands"), (THEME_KEY, "pick theme"), ("q/ctrl+c", "quit"))
+APP_KEYS = ((PALETTE_KEY, "commands"), (THEME_KEY, "pick theme"), (HELP_KEY, "help"), ("q/ctrl+c", "quit"))
 KEYS_WIDTH = 44
 
 update = Update()  # every key is a ctrl chord, esc or a function key: none of them is text a field would take
@@ -48,7 +49,7 @@ for _i, _label in enumerate(TABS):
 
 def make(model: State | None = None) -> App:
     """The App as `run` starts it; the tests drive the same one."""
-    keys = AppKeys(quit=QUIT_KEYS, theme=THEME_KEY, help=None, palette=PALETTE_KEY)
+    keys = AppKeys(quit=QUIT_KEYS, theme=THEME_KEY, help=HELP_KEY, palette=PALETTE_KEY)
     init = [fx.look(input="box"), fx.focus("ping.host")]
     return App(model or State(), update, view, keys=keys, init=init)
 

@@ -21,10 +21,10 @@ Este documento é a versão em português. A versão em inglês está em [README
 Com o [uv](https://docs.astral.sh/uv/), todos os comandos rodam direto do PyPI:
 
 ```bash
-uvx icmpx                                            # interface de terminal
-uvx icmpx ping 1.1.1.1 -c 4
-uvx icmpx trace 1.1.1.1
-uvx --python 3.14 --from 'icmpx[desktop]' icmpx gui  # interface desktop
+uvx icmpx@latest                                        # interface de terminal
+uvx icmpx@latest ping 1.1.1.1 -c 4
+uvx icmpx@latest trace 1.1.1.1
+uvx --python 3.14 --from 'icmpx[desktop]@latest' icmpx gui  # interface desktop
 ```
 
 ## Instalação
@@ -109,6 +109,7 @@ temas, configurações e relatórios. Feita com [tuitela](https://pypi.org/proje
 | `ctrl+p`      | paleta de comandos                                      |
 | `ctrl+t`      | seletor de temas                                        |
 | `f1`          | teclas                                                  |
+| `?`           | ajuda (fora de um campo de texto)                       |
 | `f2`          | configurações (timeout, carga, intervalo, saltos, look) |
 | `q`, `ctrl+c` | sai                                                     |
 

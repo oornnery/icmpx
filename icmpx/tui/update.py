@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 Result = State | tuple[State, Any]  # what an update function returns: the model, or the model and a cmd
 INPUTS = {"ping": "ping.host", "multi": "multi.hosts", "trace": "trace.host", "mtr": "mtr.host"}
-CLEARED = {"ping": {"replies": (), "tally": Tally()}, "multi": {"tallies": ()}, "trace": {"hops": ()},
+CLEARED = {"ping": {"replies": (), "tally": Tally()}, "multi": {"tallies": (), "history": ()}, "trace": {"hops": ()},
            "mtr": {"hops": (), "end": 0}}  # fmt: skip
 
 
@@ -126,7 +126,7 @@ def start_multi(m: State) -> Result:
         return _put(m, "multi", error="enter one or more hosts, separated by spaces or commas")
     m, cancels = stop(m, tab="multi")
     m, run = _begin(m, "multi", " ".join(hosts))
-    m = _put(m, "multi", tallies=tuple((host, Tally()) for host in hosts))
+    m = _put(m, "multi", tallies=tuple((host, Tally()) for host in hosts), history=((),) * len(hosts))
     jobs = [
         _job(
             partial(multi_job, host, m.prefs),
@@ -145,7 +145,8 @@ def got_multi(m: State, reply: Reply, *, run: int, index: int) -> State:
     if not _current(m, "multi", run):
         return m
     host, tally = m.multi.tallies[index]
-    return _put(m, "multi", tallies=set_at(m.multi.tallies, index, (host, tally.add(reply))))
+    history = set_at(m.multi.history, index, (*m.multi.history[index], reply)[-MAX_ROWS:])
+    return _put(m, "multi", tallies=set_at(m.multi.tallies, index, (host, tally.add(reply))), history=history)
 
 
 def multi_failed(m: State, error: str, *, run: int, host: str) -> State:
