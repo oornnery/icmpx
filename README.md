@@ -1,9 +1,29 @@
 # icmpx
 
+[![PyPI](https://img.shields.io/pypi/v/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Python](https://img.shields.io/pypi/pyversions/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Downloads](https://img.shields.io/pypi/dm/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Total downloads](https://static.pepy.tech/badge/icmpx)](https://pepy.tech/project/icmpx)
+[![Tests](https://github.com/oornnery/icmpx/actions/workflows/test.yml/badge.svg)](https://github.com/oornnery/icmpx/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/pypi/l/icmpx.svg)](LICENSE)
+
 ICMP ping and traceroute for Python on Linux, Windows and macOS. Plain functions for scripts, a `Client`
 for loops, and a command line with a terminal UI and a desktop UI.
 
-![The desktop UI on the Ping page](docs/gui.png)
+![The desktop UI in the dark theme, after a ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui.png)
+
+![The terminal UI after a ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui.svg)
+
+## Run without installing
+
+With [uv](https://docs.astral.sh/uv/), every command runs straight from PyPI:
+
+```bash
+uvx icmpx                                            # terminal UI
+uvx icmpx ping 1.1.1.1 -c 4
+uvx icmpx trace 1.1.1.1
+uvx --python 3.14 --from 'icmpx[desktop]' icmpx gui  # desktop UI
+```
 
 ## Install
 
@@ -71,8 +91,68 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 `-c` count, `-i` seconds between pings, `-s` payload bytes, `-W` timeout in seconds,
 `-m` maximum hops, `-n` skips reverse DNS.
 
-The terminal UI is built on [tuitela](https://pypi.org/project/tuitela/). The desktop UI is built on
-[ardor](https://pypi.org/project/pyardor/).
+## Terminal UI
+
+Four tabs (Ping, Multi-ping, Traceroute, MTR) with live charts, a command palette, a theme picker,
+settings and reports. Built on [tuitela](https://pypi.org/project/tuitela/).
+
+| Key           | Action                                             |
+| ------------- | -------------------------------------------------- |
+| `enter`       | start, from the host field                         |
+| `ctrl+r`      | start or stop the tool of the open tab             |
+| `esc`         | stop a running tool; close a dialog                |
+| `alt+1`..`4`  | go to a tab                                        |
+| `ctrl+s`      | save a report of the last run (`.txt` and `.svg`)  |
+| `ctrl+l`      | clear the table                                    |
+| `ctrl+p`      | command palette                                    |
+| `ctrl+t`      | theme picker                                       |
+| `f1`          | keys                                               |
+| `f2`          | settings (timeout, payload, interval, hops, look)  |
+| `q`, `ctrl+c` | quit                                               |
+
+## Desktop UI
+
+The same four tools with a latency chart, a command palette, light, dark and system themes, and a
+settings page. Built on [ardor](https://pypi.org/project/pyardor/).
+
+| Key      | Action                             |
+| -------- | ---------------------------------- |
+| `Ctrl+K` | command palette                    |
+| `Ctrl+B` | collapse the sidebar to icons      |
+| `1`..`4` | go to a page                       |
+| `s`      | start or stop the tool of the page |
+| `,`      | settings                           |
+
+Settings and theme last for the session in both UIs.
+
+## Screenshots
+
+Dark is the default look of both UIs; every screenshot here comes from real pings to `1.1.1.1`.
+
+| Desktop, light theme                                                                                       | Desktop, settings                                                                                        |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| ![Desktop UI in the light theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-light.png) | ![Desktop UI settings page](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-settings.png) |
+
+| Terminal, `catppuccin-latte` (light)                                                                      | Terminal, `gruvbox`                                                                                             |
+| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| ![Terminal UI in a light theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui-light.svg) | ![Terminal UI in the gruvbox theme](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui-gruvbox.svg) |
+
+The terminal UI ships 13 themes (`ctrl+t`): tokyo-night, catppuccin-mocha, gruvbox, nord, light, rose-pine,
+dracula, kanagawa, everforest, solarized-dark, solarized-light, catppuccin-latte and one-dark.
+
+## Examples
+
+Runnable scripts in [`examples/`](examples):
+
+| Script                                    | What it shows                                            |
+| ----------------------------------------- | -------------------------------------------------------- |
+| [`ping.py`](examples/ping.py)             | `Client.ping` and printing each `Reply`                  |
+| [`traceroute.py`](examples/traceroute.py) | `Client.traceroute` and printing each `Hop`              |
+| [`monitor.py`](examples/monitor.py)       | several hosts in a loop, with `Stats` per host on Ctrl+C |
+
+```bash
+uv run python examples/monitor.py 1.1.1.1 8.8.8.8
+```
 
 ## Permissions
 

@@ -1,11 +1,31 @@
 # icmpx
 
+[![PyPI](https://img.shields.io/pypi/v/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Python](https://img.shields.io/pypi/pyversions/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Downloads](https://img.shields.io/pypi/dm/icmpx.svg)](https://pypi.org/project/icmpx/)
+[![Total downloads](https://static.pepy.tech/badge/icmpx)](https://pepy.tech/project/icmpx)
+[![Tests](https://github.com/oornnery/icmpx/actions/workflows/test.yml/badge.svg)](https://github.com/oornnery/icmpx/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/pypi/l/icmpx.svg)](LICENSE)
+
 Ping e traceroute ICMP para Python no Linux, Windows e macOS. Funções simples para scripts, um `Client`
 para laços de medição, e uma linha de comando com interface de terminal e interface desktop.
 
 Este documento é a versão em português. A versão em inglês está em [README.md](README.md).
 
-![A interface desktop na página Ping](docs/gui.png)
+![A interface desktop no tema escuro, depois de um ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui.png)
+
+![A interface de terminal depois de um ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui.svg)
+
+## Rodar sem instalar
+
+Com o [uv](https://docs.astral.sh/uv/), todos os comandos rodam direto do PyPI:
+
+```bash
+uvx icmpx                                            # interface de terminal
+uvx icmpx ping 1.1.1.1 -c 4
+uvx icmpx trace 1.1.1.1
+uvx --python 3.14 --from 'icmpx[desktop]' icmpx gui  # interface desktop
+```
 
 ## Instalação
 
@@ -73,8 +93,68 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 `-c` número de pings, `-i` segundos entre pings, `-s` bytes de carga útil, `-W` timeout em
 segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS reverso.
 
-A interface de terminal é feita com [tuitela](https://pypi.org/project/tuitela/). A interface
-desktop é feita com [ardor](https://pypi.org/project/pyardor/).
+## Interface de terminal
+
+Quatro abas (Ping, Multi-ping, Traceroute, MTR) com gráficos ao vivo, paleta de comandos, seletor de
+temas, configurações e relatórios. Feita com [tuitela](https://pypi.org/project/tuitela/).
+
+| Tecla         | Ação                                                    |
+| ------------- | ------------------------------------------------------- |
+| `enter`       | inicia, a partir do campo de host                       |
+| `ctrl+r`      | inicia ou para a ferramenta da aba aberta               |
+| `esc`         | para a ferramenta em execução; fecha um diálogo         |
+| `alt+1`..`4`  | vai para uma aba                                        |
+| `ctrl+s`      | salva um relatório da última execução (`.txt` e `.svg`) |
+| `ctrl+l`      | limpa a tabela                                          |
+| `ctrl+p`      | paleta de comandos                                      |
+| `ctrl+t`      | seletor de temas                                        |
+| `f1`          | teclas                                                  |
+| `f2`          | configurações (timeout, carga, intervalo, saltos, look) |
+| `q`, `ctrl+c` | sai                                                     |
+
+## Interface desktop
+
+As mesmas quatro ferramentas com gráfico de latência, paleta de comandos, temas claro, escuro e do
+sistema, e uma página de configurações. Feita com [ardor](https://pypi.org/project/pyardor/).
+
+| Tecla    | Ação                                  |
+| -------- | ------------------------------------- |
+| `Ctrl+K` | paleta de comandos                    |
+| `Ctrl+B` | recolhe a sidebar para ícones         |
+| `1`..`4` | vai para uma página                   |
+| `s`      | inicia ou para a ferramenta da página |
+| `,`      | configurações                         |
+
+Configurações e tema valem para a sessão nas duas interfaces.
+
+## Capturas de tela
+
+O escuro é o visual padrão das duas interfaces; todas as capturas vêm de pings reais para `1.1.1.1`.
+
+| Desktop, tema claro                                                                                          | Desktop, configurações                                                                                             |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| ![Interface desktop no tema claro](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-light.png) | ![Página de configurações do desktop](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-settings.png) |
+
+| Terminal, `catppuccin-latte` (claro)                                                                             | Terminal, `gruvbox`                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| ![Interface de terminal em tema claro](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui-light.svg) | ![Interface de terminal no tema gruvbox](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui-gruvbox.svg) |
+
+A interface de terminal traz 13 temas (`ctrl+t`): tokyo-night, catppuccin-mocha, gruvbox, nord, light,
+rose-pine, dracula, kanagawa, everforest, solarized-dark, solarized-light, catppuccin-latte e one-dark.
+
+## Exemplos
+
+Scripts prontos em [`examples/`](examples):
+
+| Script                                    | O que mostra                                         |
+| ----------------------------------------- | ---------------------------------------------------- |
+| [`ping.py`](examples/ping.py)             | `Client.ping` e a impressão de cada `Reply`          |
+| [`traceroute.py`](examples/traceroute.py) | `Client.traceroute` e a impressão de cada `Hop`      |
+| [`monitor.py`](examples/monitor.py)       | vários hosts em laço, com `Stats` por host no Ctrl+C |
+
+```bash
+uv run python examples/monitor.py 1.1.1.1 8.8.8.8
+```
 
 ## Permissões
 
