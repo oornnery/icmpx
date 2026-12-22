@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Desktop UI: one row on top with a button that collapses the sidebar, the menus, a Commands button, the light/dark
   toggle and a Colors panel (base color, accent, corners, scale), kept between runs; a `+` beside the last tab.
+- Terminal UI: a `+` after the last tab opens a new tab with the same tool; tabs shrink to stay on screen beside it.
 
 ### Changed
 
@@ -19,6 +20,9 @@ All notable changes to this project will be documented in this file.
 - A malformed host name (`x..y`) is reported as a host that cannot be resolved, in the CLI and the terminal UI.
 - Terminal UI: a list in place of a tool or theme name in the saved file no longer stops the app from starting.
 - Desktop UI: an MTR tab with no hops yet, or whose run failed, draws its status line instead of an error.
+- Desktop UI: in a narrow window or split pane the request bar takes two rows (three in the narrowest) instead of
+  overlapping itself, and table names and addresses stay readable while the table scrolls sideways.
+- Desktop UI: a run still going when the app closes is kept in the history.
 
 ## [0.2.3] - 2026-12-22
 

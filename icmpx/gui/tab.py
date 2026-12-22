@@ -61,6 +61,10 @@ def _stats_row(name: str, s: Stats) -> dict[str, Any]:
     }
 
 
+# names and addresses share the space left, never below what they need to be read: then the table scrolls sideways
+ADDRESS_WIDTH = "minmax(8rem, 1fr)"
+HOST_WIDTH = "minmax(10rem, 2fr)"
+PROBE_REM = 4.5  # one "123.4 ms" of a traceroute hop
 STATS_COLUMNS = [
     TableColumn("sent", "Sent", width=64, align="right"),
     TableColumn("loss", "Loss", width=64, align="right"),
@@ -86,9 +90,11 @@ def tab_view(x: Session):
 
 
 def request_bar(x: Session):
-    """Tool (while no run is on screen), target, options, the one primary button and the secondary actions."""
+    """Tool (while no run is on screen), target, options, the one primary button and the secondary actions.
+
+    A narrow pane gets it in two rows, the target first and full width (`.request-bar` in app.py)."""
     start, stop = partial(Icmp.start, sid=x.id), partial(Icmp.stop, sid=x.id)  # this tab's session
-    with Row(gap=2, align="center"):
+    with Row(gap=2, align="center", cls="request-bar"):
         yield ToggleGroup(
             x.tool,
             [(tool, title, icon) for tool, (title, icon, _) in TOOLS.items()],
@@ -104,14 +110,17 @@ def request_bar(x: Session):
             on_submit=start,
             disabled=x.running,
             grow=True,
+            cls="target",
             key=f"target-{x.id}",
         )
         yield options(x)
         if x.running:
-            yield Button("Stop", icon="square", on_click=stop, variant="outline", key=f"stop-{x.id}")
+            yield Button("Stop", icon="square", on_click=stop, variant="outline", cls="run", key=f"stop-{x.id}")
         else:
-            yield Button("Start", icon="play", on_click=start, variant="primary", key=f"start-{x.id}")
-        yield DropdownMenu(trigger_icon="ellipsis", variant="ghost", items=actions(x), key=f"actions-{x.id}")
+            yield Button("Start", icon="play", on_click=start, variant="primary", cls="run", key=f"start-{x.id}")
+        yield DropdownMenu(
+            trigger_icon="ellipsis", variant="ghost", items=actions(x), cls="more", key=f"actions-{x.id}"
+        )
 
 
 def actions(x: Session) -> list[MenuItem | MenuSeparator]:
@@ -191,7 +200,7 @@ def _elapsed(seconds: float) -> str:
 def status_strip(x: Session):
     """State and the run's figures on one line: what the four big cards used to say."""
     state, tone = ("Running", "success") if x.running else ("Failed", "destructive") if x.error else ("Done", "default")
-    with Row(gap=4, align="center", wrap=True, key="strip"):
+    with Row(gap=4, align="center", wrap=True, cls="strip", key="strip"):
         yield Badge(state, tone=tone, dot=tone != "default", key="state")
         yield from FIGURES[x.tool](x)
         yield _pair("Elapsed", _elapsed(x.elapsed))
@@ -247,7 +256,7 @@ def empty(x: Session):
             for target in targets:
                 quick = partial(Icmp.quick, sid=x.id)
                 yield Button(target, on_click=quick, value=target, variant="outline", size="sm", key=f"quick-{target}")
-        with Row(gap=4, justify="center"):
+        with Row(gap=4, wrap=True, justify="center", cls="hints"):
             for keys, what in (("Enter", "start"), ("S", "start or stop"), ("N", "new tab"), ("Ctrl+K", "commands")):
                 yield Row(Kbd(keys), Text(what, muted=True, size="sm"), gap=1)
 
@@ -265,7 +274,11 @@ def ping_results(x: Session):
         series, labels=labels, legend=len(series) > 1, aspect=CHART_ASPECT, label="Latency (ms)", key=f"chart-{x.id}"
     )
     rows = tuple({**_stats_row(host, st), "addr": addr or "cannot resolve"} for host, addr, st in x.rows)
-    columns = [TableColumn("name", "Host"), TableColumn("addr", "Address"), *STATS_COLUMNS]
+    columns = [
+        TableColumn("name", "Host", width=ADDRESS_WIDTH),
+        TableColumn("addr", "Address", width=ADDRESS_WIDTH),
+        *STATS_COLUMNS,
+    ]
     yield Table(rows, columns=columns, row_height=ROW_HEIGHT, grow=True, key=f"table-{x.id}")
 
 
@@ -275,11 +288,12 @@ def trace_results(x: Session):
         {"ttl": h.ttl, "addr": h.addr or "*", "name": h.hostname or "", "times": t}
         for h, t in zip(x.rows, times, strict=True)
     ]
+    probes = max(len(h.replies) for h in x.rows)
     columns = [
         TableColumn("ttl", "Hop", width=70, align="right"),
-        TableColumn("addr", "Address"),
-        TableColumn("name", "Hostname"),
-        TableColumn("times", "Probes"),
+        TableColumn("addr", "Address", width=ADDRESS_WIDTH),
+        TableColumn("name", "Hostname", width=HOST_WIDTH),
+        TableColumn("times", "Probes", width=f"minmax({probes * PROBE_REM + 1.5}rem, 1fr)"),
     ]
     yield Table(tuple(rows), columns=columns, row_height=ROW_HEIGHT, grow=True, key=f"table-{x.id}")
 
@@ -291,8 +305,8 @@ def mtr_results(x: Session):
     rows = tuple({"ttl": ttl, **_stats_row(addr, st), "host": host} for ttl, addr, host, st in x.rows)
     columns = [
         TableColumn("ttl", "Hop", width=56, align="right"),
-        TableColumn("name", "Address"),
-        TableColumn("host", "Hostname"),
+        TableColumn("name", "Address", width=ADDRESS_WIDTH),
+        TableColumn("host", "Hostname", width=HOST_WIDTH),
         *STATS_COLUMNS,
     ]
     # Last hidden: room for the address and the hostname

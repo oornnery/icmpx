@@ -6,6 +6,7 @@ import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -789,3 +790,32 @@ def test_save_window_asks_for_a_png(tester: Tester[gui.Icmp], tmp_path: Path) ->
     wait_for(tester, lambda _: any(m.get("op") == "export_page" for m in tester.transport.messages))
     [message] = [m for m in tester.transport.messages if m.get("op") == "export_page"]
     assert message["path"] == str(tmp_path / "shot.png")
+
+
+def test_a_new_app_restores_what_the_last_one_left_on_disk(
+    tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`tester` only for its fake network: the two apps here share a real file, as two runs of `icmpx gui` do."""
+    for name in ("XDG_CONFIG_HOME", "APPDATA", "HOME"):  # where ardor keeps the file on each system
+        monkeypatch.setenv(name, str(tmp_path))
+    first = Tester(gui.build_app(store="icmpx-test"))
+    first.session.app.post(gui.Icmp.set_look, Look("light", accent="violet"))
+    first.session.app.post(gui.Icmp.set_sidebar, True)
+    first.session.app.post(partial(gui.Icmp.open, tool="mtr", target="192.0.2.9"))
+    first.session.drain()
+    press(first, f"start-{first.state.current}")
+    wait_for(first, lambda s: bool(current(s).rows))
+    first.close()  # the window closes with the run still going
+    rows = current(first.state).rows
+    assert list(tmp_path.rglob("prefs.json"))
+
+    second = Tester(gui.build_app(store="icmpx-test"))
+    try:
+        s = second.state
+        assert (s.theme, s.look.accent, s.collapsed) == ("light", "violet", True)
+        assert [r[:2] for r in s.recent] == [("mtr", "192.0.2.9")]
+        press(second, f"recent-{entry_key('mtr', '192.0.2.9')}")
+        assert current(second.state).rows == rows
+        assert not current(second.state).running
+    finally:
+        second.close()

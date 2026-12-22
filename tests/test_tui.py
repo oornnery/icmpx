@@ -343,6 +343,7 @@ def test_a_tab_is_named_by_its_tool_and_target() -> None:
 
     assert [s.label() for s in tabs] == ["Ping", "Ping 1.1.1.1 +1", "MTR 192.0.2.1", f"Trace {'a' * 17}…"]
     assert tabs[2].label(8) == "MTR 192…"
+    assert tabs[3].label(3) == "Tra"
     t = drive(State(tabs=tabs, next_id=4))
     assert "Ping 1.1.1.1 +1" in t.screen()
 
@@ -355,6 +356,40 @@ def test_the_tabs_stop_at_the_cap_and_say_so() -> None:
 
     assert len(t.model.tabs) == MAX_TABS
     assert any(f"{MAX_TABS} tabs open" in toast for toast in t.toasts)
+
+
+CLOSE = "\N{MULTIPLICATION SIGN}"  # the close mark of a tab
+
+
+def test_the_plus_after_the_last_tab_opens_one_more_until_the_cap() -> None:
+    t = drive(one(Mtr(host=TARGET)))
+
+    t.click("new-tab")  # through the row the tabs take: it must not land on them
+
+    assert [(s.kind, s.started) for s in t.model.tabs] == [("mtr", 0.0), ("mtr", 0.0)]  # the tool of the open tab
+    assert (t.model.tab, t.focus) == (1, ("tabs", 1, "host"))
+    for _ in range(MAX_TABS):
+        t.click("new-tab")
+    assert len(t.model.tabs) == MAX_TABS
+    assert any(f"{MAX_TABS} tabs open" in toast for toast in t.toasts)
+
+
+@pytest.mark.parametrize("look", ["line", "box", "pill"])
+@pytest.mark.parametrize("count", [1, 4, MAX_TABS])
+@pytest.mark.parametrize(("width", "side"), [(130, True), (110, False), (80, False)])
+def test_the_plus_follows_the_last_tab_and_every_close_mark_stays(
+    width: int, side: bool, count: int, look: str
+) -> None:
+    tabs = tuple(Ping(id=i, target=f"192.0.2.{i} 192.0.2.99", started=1.0, ended=2.0) for i in range(count))
+    m = State(tabs=tabs, next_id=count, looks=(("tabs", look),), side=side)
+    t = Tester(app.make(m), (width, 30), cmds=True)
+
+    [row] = [line for line in t.screen().splitlines() if CLOSE in line]
+
+    assert row.count(CLOSE) == count
+    assert row[row.rindex(CLOSE) + 1 :].strip("│▌ ") == "[+]"
+    t.click("new-tab")
+    assert len(t.model.tabs) == min(count + 1, MAX_TABS)
 
 
 def test_closing_the_last_tab_leaves_a_fresh_ping() -> None:

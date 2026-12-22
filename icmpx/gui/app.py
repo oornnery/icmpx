@@ -66,6 +66,36 @@ CSS = [
         left: calc(min(anchor(--last-tab right, 0px), anchor(--strip right, 100%) - var(--new-tab)) + 0.125rem);
     }
     """,
+    # a pane is as narrow as its split makes it, whatever the window: the request bar follows the pane's own width.
+    # The tool buttons keep their name for screen readers (aria-label) when only the icon is left.
+    """
+    .ui-ws-doc, .ui-statusbar { container-type: inline-size; }
+    .request-bar > * { flex-shrink: 0; }
+    .strip { row-gap: 0.25rem; }
+    .strip > *, .hints > *, .ui-statusbar > * { white-space: nowrap; }
+    @container (max-width: 44rem) {
+        .request-bar { flex-wrap: wrap; }
+        .request-bar > .target { order: -2; flex: 1 0 calc(100% - 3rem); }
+        .request-bar > .more { order: -1; }
+        .request-bar > .run { margin-left: auto; }
+    }
+    @container (max-width: 34rem) {
+        .request-bar .ui-toggle > span { display: none; }
+        .request-bar .ui-toggle { padding: 0 0.5rem; }
+    }
+    @container (max-width: 20rem) {
+        .request-bar > .run { flex: 1 0 100%; }
+        .ui-statusbar > .version { display: none; }
+    }
+    @media (max-width: 36rem) {
+        .ui-sidebar:not(.collapsed) { width: 12rem; }
+    }
+    """,
+    # a cut name ends in an ellipsis, and a row is as wide as its columns when the table scrolls sideways
+    """
+    .ui-table-cell.align-left { display: block; }
+    .ui-table-row { right: auto; width: min-content; min-width: 100%; }
+    """,
 ]
 
 
@@ -145,7 +175,7 @@ def status_bar(s: Icmp) -> StatusBar:
         Text(f"{running} running" if running else "Idle", size="sm", muted=True, key="running"),
         Spacer(),
         Text(f"ICMP: {s.socket_mode}", size="sm", muted=True),
-        Text(f"icmpx {s.version}", size="sm", muted=True),
+        Text(f"icmpx {s.version}", size="sm", muted=True, cls="version"),
         Button(icon="settings", on_click=Icmp.show_settings, variant="ghost", size="sm", tooltip="Settings (,)"),
         key="status",
     )

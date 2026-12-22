@@ -9,12 +9,14 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from tuitela import (
+    Align,
     BarChart,
     Button,
     Col,
     Footer,
     Help,
     Input,
+    Layers,
     LineChart,
     List,
     ListGroup,
@@ -48,7 +50,7 @@ from .state import (
     Trace,
     totals,
 )
-from .update import STARTS, close_tab, open_entry, pick_tool, run_entry, set_dns, set_tab, stop
+from .update import STARTS, close_tab, new_tab, open_entry, pick_tool, run_entry, set_dns, set_tab, stop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -73,7 +75,7 @@ START_WIDTH = 10  # the Start or Stop button and its gap
 MIN_TARGET = 30  # columns the target box keeps before the options move to a row of their own
 # tab labels shrink so every tab fits the width: tuitela's Tabs draw what fits and cut the rest
 TAB_CHROME = 6  # columns a tab adds to its label: padding, its close mark and the gap
-MIN_LABEL = 6
+PLUS_WIDTH = 3  # the [+] after the last tab
 DAY = 86400  # seconds: an older run shows its date, not its time
 SUGGESTIONS = 3  # targets on the page of a tab that has not run
 LABELS = {"interval": "interval", "timeout": "timeout", "size": "payload", "hops": "hops", "probes": "probes"}
@@ -359,9 +361,18 @@ def footer(m: State) -> tuple[tuple[str, str], ...]:
     return ("enter", "start"), ("ctrl+o", "tool"), ("ctrl+b", "history"), ("f10", "menu"), ("ctrl+p", "commands")
 
 
+def _tabs(m: State, width: int) -> Layers:
+    """The tabs over the open one's page, and after the last a `+`: a new tab of the same tool, as the desktop's.
+    Tabs has no place for it and its line spans the page, so the `+` is drawn over that row."""
+    room = min(MAX_LABEL, max(1, (width - 2 - PLUS_WIDTH) // len(m.tabs) - TAB_CHROME))
+    labels = [s.label(room) for s in m.tabs]
+    tabs = Tabs(labels, m.tab, on_change=set_tab, on_close=close_tab, body=_page(m))
+    end, _ = Tabs(labels, closable=True).measure(width)  # the tabs alone: where the last one ends
+    plus = Button("+", on_click=partial(new_tab, kind=m.tool.kind), variant="primary", key="new-tab", width=PLUS_WIDTH)
+    return Layers(tabs, Align(plus, margin=(int(tabs.look == "box"), 0, 0, end)), grow=1)
+
+
 def view(m: State) -> Iterator[Any]:
-    width = m.width - (SIDE_WIDTH + 1 if m.side_open else 0)
-    room = min(MAX_LABEL, max(MIN_LABEL, (width - 2) // len(m.tabs) - TAB_CHROME))
-    tabs = Tabs([s.label(room) for s in m.tabs], m.tab, on_change=set_tab, on_close=close_tab, body=_page(m), grow=1)
+    tabs = _tabs(m, m.width - (SIDE_WIDTH + 1 if m.side_open else 0))
     yield Row(_side(m), tabs, gap=1, grow=1) if m.side_open else tabs
     yield Footer(footer(m))

@@ -507,8 +507,9 @@ class Icmp(State):
         self.settings = True
 
     def shutdown(self) -> None:
+        """The app is closing: every run stops and goes to the history, as with Stop."""
         for s in self.sessions:
-            self._halt(s)
+            self.stop(s.id)
 
     def quit(self) -> None:
         self.shutdown()  # quit_app skips on_close
