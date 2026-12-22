@@ -88,7 +88,7 @@ def open_look(d: Draft) -> Any:
 def dialog(d: Draft) -> Modal:
     return Modal(
         *(Input(getattr(d, key), label=label, on_submit=save) for key, label, *_ in LIMITS),
-        Switch(d.dns, "resolve hostnames (traceroute)", on_change=set_dns),
+        Switch(d.dns, "resolve hostnames (traceroute, MTR)", on_change=set_dns),
         Text(d.error or " ", style="$error"),
         Row(
             Button("Look…", on_click=open_look, key="look"),

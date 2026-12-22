@@ -1,13 +1,16 @@
-"""The four tool pages: ping, multi-ping, traceroute and MTR."""
+"""The three tool pages (ping one or more hosts, traceroute, MTR): each holds its open sessions as tabs."""
 
-from typing import Any, Literal
+from functools import partial
+from typing import Any
 
 from ardor import (
     Alert,
+    BarChart,
     Button,
     Card,
+    CardAction,
+    Column,
     Empty,
-    Field,
     Grid,
     Input,
     LineChart,
@@ -19,21 +22,23 @@ from ardor import (
     Table,
     TableColumn,
     Text,
+    Workspace,
+    WorkspaceTab,
+    lazy,
 )
 
 from icmpx import Stats
 
-from .state import Icmp
+from .jobs import MtrRow
+from .state import TOOLS, Icmp, Session
 
-CHART_POINTS = 60
+MIN_INTERVAL = 0.2  # seconds between ping rounds, as in the terminal UI
+CHART_ASPECT = 4  # width:height of the full-width charts
+TIMES = (("last", "Last"), ("avg", "Avg"), ("best", "Best"), ("worst", "Worst"), ("stdev", "StDev"))
 
 
 def _ms(value: float | None) -> str:
     return "--" if value is None else f"{value:.1f} ms"
-
-
-def _tone(status: str) -> Literal["success", "destructive", "warning"]:
-    return "success" if status == "ok" else "destructive" if status == "timeout" else "warning"
 
 
 def _stats_row(name: str, s: Stats) -> dict[str, Any]:
@@ -50,32 +55,76 @@ def _stats_row(name: str, s: Stats) -> dict[str, Any]:
 
 
 STATS_COLUMNS = [
-    TableColumn("sent", "Sent", width=80, align="right"),
-    TableColumn("loss", "Loss", width=80, align="right"),
-    TableColumn("last", "Last", width=90, align="right"),
-    TableColumn("avg", "Avg", width=90, align="right"),
-    TableColumn("best", "Best", width=90, align="right"),
-    TableColumn("worst", "Worst", width=90, align="right"),
+    TableColumn("sent", "Sent", width=64, align="right"),
+    TableColumn("loss", "Loss", width=64, align="right"),
+    *(TableColumn(name, title, width=84, align="right") for name, title in TIMES),
 ]
 
 
-def _controls(target: Field, key: str, running: bool, start: Any, stop: Any, *extra: Any, **props: Any):
-    """Target field, any `extra` fields and the Start/Stop button shared by the four pages."""
-    button, props["label"] = props.pop("button", "Start"), props.get("label", "Host")
+DESCRIPTIONS = {
+    "ping": "Echo requests to every host at once, one round per interval.",
+    "trace": "The routers between you and a host.",
+    "mtr": "Traceroute that keeps going: loss and latency per hop.",
+}
+
+
+def _tool_page(s: Icmp, tool: str):
+    title, icon, _ = TOOLS[tool]
+    with PageHeader(title, description=DESCRIPTIONS[tool]):
+        yield Button(f"New {title}", icon="plus", on_click=Icmp.open, value=tool, variant="outline", key=f"new-{tool}")
+    sessions = [x for x in s.sessions if x.tool == tool]
+    tabs = [WorkspaceTab(str(x.id), x.started or "New", icon=icon, dirty=x.running) for x in sessions]
+    yield Workspace(
+        s.tabs(tool),
+        *(lazy(_doc, s, x, key=str(x.id)) for x in sessions),
+        tabs=tabs,
+        on_change=Icmp.set_tabs,
+        empty=f"No {title} open. Press New {title}.",
+        variant="flush",
+        key=f"{tool}-tabs",
+        grow=True,
+    )
+
+
+def _doc(s: Icmp, x: Session):
+    with Column(gap=4):
+        yield VIEWS[x.tool](s, x)
+
+
+def ping_page(s: Icmp):
+    yield from _tool_page(s, "ping")
+
+
+def trace_page(s: Icmp):
+    yield from _tool_page(s, "trace")
+
+
+def mtr_page(s: Icmp):
+    yield from _tool_page(s, "mtr")
+
+
+def _controls(x: Session, *extra: Any, label: str = "Host", button: str = "Start"):
+    """Target field, any `extra` fields, the Start/Stop button and Export, shared by the three tools."""
     with Row(gap=2, align="end"):
-        yield Input(target, key=key, on_submit=start, disabled=running, grow=True, **props)
+        start, stop = (
+            partial(Icmp.start, sid=x.id),
+            partial(Icmp.stop, sid=x.id),
+        )  # this tab's session, not the focused one
+        yield Input(x.target, label=label, key=f"target-{x.id}", on_submit=start, disabled=x.running, grow=True)
         yield from extra
-        if running:
-            yield Button("Stop", icon="square", on_click=stop, variant="outline", key=f"{key}-stop")
+        if x.running:
+            yield Button("Stop", icon="square", on_click=stop, variant="outline", key=f"stop-{x.id}")
         else:
-            yield Button(button, icon="play", on_click=start, variant="primary", key=f"{key}-start")
+            yield Button(button, icon="play", on_click=start, variant="primary", key=f"start-{x.id}")
+        export = partial(Icmp.export_csv, sid=x.id)
+        yield Button("Export CSV", icon="download", on_click=export, variant="outline", disabled=not x.rows)
 
 
-def _status(error: str, title: str, running: bool, empty: tuple[str, str, str], waiting: str):
-    """Error alert, or the empty / waiting placeholder when a page has no data yet. Yields nothing otherwise."""
-    if error:
-        yield Alert(title, error, tone="destructive", icon="circle-alert", key="error")
-    elif running:
+def _status(x: Session, empty: tuple[str, str, str], waiting: str):
+    """Error alert, or the empty / waiting placeholder when a session has no data yet. Yields nothing otherwise."""
+    if x.error:
+        yield Alert(f"{x.title} failed", x.error, tone="destructive", icon="circle-alert", key="error")
+    elif x.running:
         with Row(gap=2, key="waiting"):
             yield Spinner()
             yield Text(waiting, muted=True)
@@ -84,65 +133,87 @@ def _status(error: str, title: str, running: bool, empty: tuple[str, str, str], 
         yield Empty(icon=icon, title=heading, description=text, key="empty")
 
 
-def ping_page(s: Icmp):
-    yield PageHeader("Ping", description="Echo requests to one host, one per interval.")
-    interval = Number(Icmp.ping_interval, min=0.2, max=10, step=0.1, label="Interval (s)", disabled=s.ping_running)
-    yield _controls(s.ping_host, "ping-host", s.ping_running, Icmp.start_ping, Icmp.stop_ping, interval)
-    if s.ping_error or not s.replies:
-        empty = ("activity", "No replies yet", "Enter a host and press Start.")
-        yield _status(s.ping_error, "Ping failed", s.ping_running, empty, "Waiting for the first reply...")
-    if s.ping_stats:
-        yield ping_results(s, s.ping_stats)
+def _chart_card(x: Session, title: str, description: str, chart: Any):
+    with Card(title=title, description=description):
+        save = Button(
+            icon="image-down", on_click=partial(Icmp.save_chart, sid=x.id), variant="ghost", tooltip="Save chart as PNG"
+        )
+        yield CardAction(save)
+        yield chart
 
 
-def ping_results(s: Icmp, st: Stats):
+def ping_view(s: Icmp, x: Session):
+    interval = Number(
+        x.interval,
+        min=MIN_INTERVAL,
+        max=10,
+        step=0.1,
+        label="Interval (s)",
+        disabled=x.running,
+        on_change=partial(Icmp.set_interval, sid=x.id),
+        key=f"interval-{x.id}",
+    )
+    yield _controls(x, interval, label="Hosts")
+    yield Text("Separate hosts with spaces or commas.", size="sm", muted=True)
+    if x.error or not x.rows:
+        yield _status(x, ("activity", "No replies yet", "Enter one or more hosts and press Start."), "Pinging...")
+    if x.rows:
+        yield _ping_cards(x.rows)
+        yield _ping_chart(s, x)
+        rows = tuple({**_stats_row(host, st), "addr": addr or "cannot resolve"} for host, addr, st in x.rows)
+        columns = [TableColumn("name", "Host"), TableColumn("addr", "Address"), *STATS_COLUMNS]
+        yield Table(rows, columns=columns, key=f"table-{x.id}")
+
+
+def _ping_cards(rows: tuple[tuple[str, str, Stats], ...]):
+    """Totals for the run; the fastest and slowest host by average, or one host's own average and range."""
+    sent, received = sum(st.sent for _, _, st in rows), sum(st.received for _, _, st in rows)
+    loss = 100 * (sent - received) / sent if sent else 0.0
+    answered = sorted((st.avg, host) for host, _, st in rows if st.avg is not None)
     with Grid(cols=4, gap=4):
-        yield Card(Stat("Sent", st.sent))
-        yield Card(Stat("Loss", f"{st.loss:.0f}%", tone="destructive" if st.loss else "success"))
-        yield Card(Stat("Average", _ms(st.avg)))
-        yield Card(Stat("Min / Max (ms)", "--" if st.min is None else f"{st.min:.1f} / {st.max:.1f}"))
-    recent = s.replies[-CHART_POINTS:]
-    with Card(title="Latency", description="Round-trip time in ms; gaps are timeouts."):
-        yield LineChart({"RTT": [r.rtt for r in recent]}, labels=[r.seq for r in recent], aspect=4, label="Latency")
-    rows = [
-        {"seq": r.seq, "addr": r.addr or "*", "ttl": r.ttl or "", "rtt": _ms(r.rtt), "status": r.error or "ok"}
-        for r in reversed(s.replies)
-    ]
-    columns = [
-        TableColumn("seq", "Seq", width=80, align="right"),
-        TableColumn("addr", "Address"),
-        TableColumn("ttl", "TTL", width=80, align="right"),
-        TableColumn("rtt", "RTT", align="right"),
-        TableColumn("status", "Status", badge=_tone),
-    ]
-    with Card(title="Latest replies"):
-        yield Table(tuple(rows), columns=columns)
+        yield Card(Stat("Received", f"{received} / {sent}", delta=f"{len(rows)} hosts" if len(rows) > 1 else None))
+        yield Card(Stat("Loss", f"{loss:.0f}%", tone="destructive" if loss else "success"))
+        if len(rows) == 1:
+            st = rows[0][2]
+            yield Card(Stat("Average", _ms(st.avg)))
+            yield Card(Stat("Min / Max (ms)", "--" if st.min is None else f"{st.min:.1f} / {st.max:.1f}"))
+        else:
+            yield _host_stat("Fastest", answered[0] if answered else None)
+            yield _host_stat("Slowest", answered[-1] if answered else None)
 
 
-def multi_page(s: Icmp):
-    yield PageHeader("Multi-ping", description="Several hosts at once, one round per second.")
-    yield _controls(s.multi_hosts, "multi-hosts", s.multi_running, Icmp.start_multi, Icmp.stop_multi, label="Hosts")
-    yield Text("Separate hosts with commas or spaces.", size="sm", muted=True)
-    if s.multi_error or not s.multi_rows:
-        empty = ("radar", "Not monitoring", "List the hosts and press Start.")
-        yield _status(s.multi_error, "Multi-ping failed", s.multi_running, empty, "Pinging...")
-    else:
-        rows = tuple(_stats_row(host, stats) for host, stats in s.multi_rows)
-        yield Table(rows, columns=[TableColumn("name", "Host"), *STATS_COLUMNS], key="multi-table")
+def _host_stat(label: str, pick: tuple[float, str] | None) -> Card:
+    return Card(Stat(label, "--") if pick is None else Stat(label, _ms(pick[0]), delta=pick[1]))
 
 
-def trace_page(s: Icmp):
-    probes = "one probe" if s.trace_probes == 1 else f"{s.trace_probes} probes"
-    yield PageHeader("Traceroute", description=f"The routers between you and a host, {probes} per hop.")
-    yield _controls(s.trace_host, "trace-host", s.trace_running, Icmp.start_trace, Icmp.stop_trace, button="Run")
-    if s.trace_error or not s.hops:
-        empty = ("route", "No route traced", "Enter a host and press Run.")
-        yield _status(s.trace_error, "Traceroute failed", s.trace_running, empty, "Tracing the route...")
+def _ping_chart(s: Icmp, x: Session):
+    # ardor's LineChart refuses None, so a lost probe is drawn at the timeout: its RTT was at least that
+    lost = s.timeout * 1000
+    series = {
+        host: [lost if rtt is None else rtt for rtt in column]
+        for (host, addr, _), column in zip(x.rows, zip(*x.history, strict=True), strict=True)
+        if addr is not None  # an unresolved host was never probed
+    }
+    last = max(st.sent for _, _, st in x.rows)
+    labels = range(last - len(x.history) + 1, last + 1)
+    chart = LineChart(
+        series, labels=labels, legend=len(series) > 1, aspect=CHART_ASPECT, label="Latency", key=f"chart-{x.id}"
+    )
+    values = [v for line in series.values() for v in line]
+    # shortcut: the installed ardor draws no value axis; drop the range once a release has `y_axis`
+    scale = f"Round-trip time, {min(values):.1f} to {max(values):.1f} ms; a lost probe is drawn at the timeout."
+    yield _chart_card(x, "Latency", scale, chart)
+
+
+def trace_view(_s: Icmp, x: Session):
+    yield _controls(x, button="Run")
+    if x.error or not x.rows:
+        yield _status(x, ("route", "No route traced", "Enter a host and press Run."), "Tracing the route...")
         return
-    times = ("   ".join("*" if r.rtt is None else _ms(r.rtt) for r in h.replies) for h in s.hops)
+    times = ("   ".join("*" if r.rtt is None else _ms(r.rtt) for r in h.replies) for h in x.rows)
     rows = [
         {"ttl": h.ttl, "addr": h.addr or "*", "name": h.hostname or "", "times": t}
-        for h, t in zip(s.hops, times, strict=True)
+        for h, t in zip(x.rows, times, strict=True)
     ]
     columns = [
         TableColumn("ttl", "Hop", width=70, align="right"),
@@ -150,21 +221,55 @@ def trace_page(s: Icmp):
         TableColumn("name", "Hostname"),
         TableColumn("times", "Probes"),
     ]
-    yield Table(tuple(rows), columns=columns, key="trace-table")
+    yield Table(tuple(rows), columns=columns, key=f"table-{x.id}")
 
 
-def mtr_page(s: Icmp):
-    yield PageHeader("MTR", description="Traceroute that keeps going: loss and latency per hop.")
-    yield _controls(s.mtr_host, "mtr-host", s.mtr_running, Icmp.start_mtr, Icmp.stop_mtr)
-    if s.mtr_error or not s.mtr_rows:
-        empty = ("waypoints", "Not running", "Enter a host and press Start.")
-        yield _status(s.mtr_error, "MTR failed", s.mtr_running, empty, "First pass...")
+def mtr_view(_s: Icmp, x: Session):
+    yield _controls(x)
+    if x.error or not x.rows:
+        yield _status(x, ("waypoints", "Not running", "Enter a host and press Start."), "First pass...")
         return
-    rows = tuple({"ttl": ttl, **_stats_row(name, stats)} for ttl, name, stats in s.mtr_rows)
+    yield _mtr_cards(x)
+    bars = BarChart([(ttl, st.avg or 0) for ttl, _, _, st in x.rows], aspect=CHART_ASPECT, key=f"chart-{x.id}")
+    yield _chart_card(x, "Average latency per hop", "In ms; a hop that never answered has no bar.", bars)
+    rows = tuple({"ttl": ttl, **_stats_row(addr, st), "host": host} for ttl, addr, host, st in x.rows)
     columns = [
-        TableColumn("ttl", "Hop", width=70, align="right"),
+        TableColumn("ttl", "Hop", width=56, align="right"),
         TableColumn("name", "Address"),
+        TableColumn("host", "Hostname"),
         *STATS_COLUMNS,
-        TableColumn("stdev", "StDev", width=90, align="right"),
     ]
-    yield Table(rows, columns=columns, key="mtr-table")
+    yield Table(rows, columns=columns, hidden=("last",), key=f"table-{x.id}")  # room for the address and hostname
+
+
+def worst_loss(rows: tuple[MtrRow, ...]) -> tuple[float, int | None]:
+    """The highest loss among hops that answer at all (silent ones are 100%) and its hop: the shallowest on a tie,
+    None when nothing was lost."""
+    loss, ttl = max(((st.loss, -ttl) for ttl, addr, _, st in rows if addr != "*"), default=(0.0, 0))
+    return loss, -ttl if loss else None
+
+
+def _mtr_cards(x: Session):
+    """Hops, whether the target answered, the lossiest hop that answers at all (silent ones are 100%), target avg."""
+    *_, (_, last_addr, _, last) = x.rows
+    reached = last_addr == x.addr
+    loss, worst = worst_loss(x.rows)
+    answering = any(addr != "*" for _, addr, _, _ in x.rows)
+    with Grid(cols=4, gap=4):
+        yield Card(Stat("Hops", len(x.rows)))
+        yield Card(
+            Stat("Destination", "Reached" if reached else "Not reached", dot="success" if reached else "warning")
+        )
+        hop = f"hop {worst}" if worst is not None else None
+        yield Card(
+            Stat(
+                "Worst loss",
+                f"{loss:.0f}%" if answering else "--",
+                delta=hop,
+                tone="destructive" if loss else None,
+            )
+        )
+        yield Card(Stat("End-to-end avg", _ms(last.avg if reached else None)))
+
+
+VIEWS = {"ping": ping_view, "trace": trace_view, "mtr": mtr_view}

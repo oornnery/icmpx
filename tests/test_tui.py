@@ -2,26 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
+import csv
 import math
 import socket
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from tuitela import Field
+from tuitela import Field, Text, render
 from tuitela.testing import Click, Tester
 
 from icmpx import Reply
 from icmpx._models import ECHO_REPLY, TIME_EXCEEDED
-from icmpx.tui import app, jobs, settings, update, view
-from icmpx.tui.state import Mtr, Multi, Ping, Prefs, State, Trace
+from icmpx.tui import app, jobs, report, settings, update, view
+from icmpx.tui.state import MAX_TABS, Mtr, Ping, Prefs, State, Trace
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 Answer = Callable[[str, int, int], Reply]  # (target, ttl, how many probes this client sent) -> reply
 BAD_HOST = "bad.host"
-LOCAL = Ping(host=Field("127.0.0.1"), interval=Field("0.05"))
+LOCAL = Ping(host=Field("127.0.0.1"), interval=Field("0.2"))
+TARGET = Field("192.0.2.1")
 
 
 def echo(target: str, ttl: int, n: int) -> Reply:
@@ -75,10 +79,14 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[Any]]:
         monkeypatch.setattr(jobs, "resolve", fake_resolve)
         monkeypatch.setattr(jobs, "reverse_dns", lambda addr: f"name-{addr}")
         monkeypatch.setattr(jobs, "MTR_INTERVAL", 0)
-        monkeypatch.setattr(jobs, "MULTI_INTERVAL", 0)
         return clients
 
     return install
+
+
+def one(session: Any, **changes: Any) -> State:
+    """A State with this session as its only tab."""
+    return State(tabs=(session,), **changes)
 
 
 def drive(model: State | None = None) -> Tester:
@@ -87,16 +95,17 @@ def drive(model: State | None = None) -> Tester:
 
 def test_starting_a_ping_fills_the_table_and_summary(fake: Callable[..., list[Any]]) -> None:
     fake(limit=3)
-    t = drive(State(ping=LOCAL))
+    t = drive(one(LOCAL))
 
-    t.click("ping-start")
+    t.click("start-0")
 
     screen = t.screen()
-    assert [r.seq for r in t.model.ping.replies] == [1, 2, 3]
-    assert screen.count("127.0.0.1  64   1.50    ok") == 3
-    assert "3 sent, 3 received, 0% loss" in screen
+    [(host, tally)] = t.model.tool.tallies
+    assert (host, tally.stats.sent) == ("127.0.0.1", 3)
+    assert "3 sent, 3 received, 0% loss" in screen  # one host reads as a plain ping
     assert "Network is unreachable" in screen  # the fake ran out: the error shows, the app goes on
-    assert not t.model.ping.running
+    assert not t.model.tool.running  # its only host failed: the run is over
+    t.click("start-0")  # the Start button is back
 
 
 def test_the_ping_chart_gets_each_rtt_and_a_gap_for_a_timeout(fake: Callable[..., list[Any]]) -> None:
@@ -104,48 +113,61 @@ def test_the_ping_chart_gets_each_rtt_and_a_gap_for_a_timeout(fake: Callable[...
         return Reply(target, n) if n == 2 else echo(target, ttl, n)
 
     fake(lossy, limit=3)
-    t = drive(State(ping=LOCAL))
+    t = drive(one(LOCAL))
 
     t.press("ctrl+r")
 
-    values = view.latency(t.model.ping.replies)
+    values = view.latency(t.model.tool.history[0])
     assert values[0] == values[2] == 1.5
     assert math.isnan(values[1])
 
 
-def test_a_bad_host_shows_an_error(fake: Callable[..., list[Any]]) -> None:
-    fake()
-    t = drive(State(ping=Ping(host=Field(BAD_HOST))))
+def test_ping_keeps_one_row_per_host_and_a_bad_host_does_not_stop_the_others(
+    fake: Callable[..., list[Any]],
+) -> None:
+    fake(limit=2)
+    t = drive(one(LOCAL.set(host=Field(f"a.host, 127.0.0.1 a.host {BAD_HOST}"))))
 
-    t.click("ping-start")
+    t.click("start-0")
 
-    assert "Name or service not known" in t.screen()
-    assert not t.model.ping.running
-    t.click("ping-start")  # the Start button is back
+    assert [(host, tally.stats.sent) for host, tally in t.model.tool.tallies] == [
+        ("a.host", 2),
+        ("127.0.0.1", 2),
+        (BAD_HOST, 0),
+    ]
+    assert t.model.tool.dead == 3  # the fake ran out for the other two after two rounds: the run is over
+    assert not t.model.tool.running
+    assert [len(replies) for replies in t.model.tool.history] == [2, 2, 0]  # a line of the chart per host
+    assert view.ping_sheet(t.model.tool)[2].startswith("3 hosts · 4/4 received, 0% loss · fastest")
 
 
-@pytest.mark.parametrize("interval", ["0", "10.5"])
+@pytest.mark.parametrize("interval", ["0.1", "10.5"])
 def test_an_interval_out_of_range_is_refused(fake: Callable[..., list[Any]], interval: str) -> None:
     clients = fake()
-    t = drive(State(ping=Ping(interval=Field(interval))))
+    t = drive(one(Ping(interval=Field(interval))))
 
-    t.click("ping-start")
+    t.click("start-0")
 
-    assert "interval between 0.05 and 10.0 s" in t.screen()
+    assert "interval between 0.2 and 10.0 s" in t.screen()
     assert not clients
 
 
 def test_mtr_accumulates_per_hop_stats(fake: Callable[..., list[Any]]) -> None:
     fake(route, limit=6)  # two rounds of three hops
-    t = drive(State(tab=3, mtr=Mtr(host=Field("192.0.2.1"))))
+    t = drive(one(Mtr(host=TARGET)))
 
-    t.click("mtr-start")
+    t.click("start-0")
 
-    hops = t.model.mtr.hops
+    hops = t.model.tool.hops
     assert [h.addr for h in hops] == ["10.0.0.1", "10.0.0.2", "192.0.2.1"]
+    assert [h.name for h in hops] == ["name-10.0.0.1", "name-10.0.0.2", "name-192.0.2.1"]
     assert [h.stats.sent for h in hops] == [2, 2, 2]
     assert [h.stats.loss for h in hops] == [0.0, 50.0, 0.0]
-    assert "50%" in t.screen()
+    assert view.latency(t.model.tool.trail) == [3.0, 3.0]  # the target's line on the chart
+    summary = "round 2 · 3 hops · target reached · worst loss hop 2 50% · end-to-end avg 3.00 ms"
+    assert view.mtr_sheet(t.model.tool)[2] == summary
+    assert "round 2 · 3 hops · target reached" in t.screen()  # one line, cut beside the fake's error
+    assert "name-10.0.0.2" in t.screen()
 
 
 def moved(target: str, ttl: int, n: int) -> Reply:
@@ -160,41 +182,39 @@ def moved(target: str, ttl: int, n: int) -> Reply:
 def test_mtr_drops_hops_deeper_than_the_target(fake: Callable[..., list[Any]]) -> None:
     fake(moved, limit=7)  # round one: hops 1-3; round two: hops 1-4
 
-    t = drive(State(tab=3, mtr=Mtr(host=Field("192.0.2.1"))))
-    t.click("mtr-start")
+    t = drive(one(Mtr(host=TARGET)))
+    t.click("start-0")
 
-    hops = t.model.mtr.hops
+    hops = t.model.tool.hops
     assert [h.addr for h in hops] == ["10.0.0.1", "10.0.0.2", "192.0.2.1"]
     assert hops[2].stats.loss == 50.0
+    values = view.latency(t.model.tool.trail)  # the target's lost answer is a gap
+    assert values[0] == 3.0
+    assert math.isnan(values[1])
+
+
+def test_mtr_skips_reverse_dns_when_it_is_off(fake: Callable[..., list[Any]]) -> None:
+    fake(route, limit=3)
+
+    t = drive(one(Mtr(host=TARGET), prefs=Prefs(dns=False)))
+    t.click("start-0")
+
+    assert [h.name for h in t.model.tool.hops] == ["", "", ""]
+    assert view.mtr_sheet(t.model.tool)[2] == "round 1 · 3 hops · target reached · end-to-end avg 3.00 ms"
 
 
 def test_a_late_end_of_an_earlier_run_is_ignored() -> None:
-    m = State(trace=Trace(running=True, run=2))
+    m = one(Trace(running=True, run=2))
 
-    assert update.done(m, tab="trace", run=1) is m  # the trace that just ended belongs to run 1
-    result = update.done(m, tab="trace", run=2)
+    assert update.done(m, sid=0, run=1) is m  # the trace that just ended belongs to run 1
+    assert update.done(m, sid=7, run=2) is m  # its tab is gone
+    result = update.done(m, sid=0, run=2)
     assert isinstance(result, tuple)
-    assert not result[0].trace.running
-
-
-def test_multi_ping_keeps_one_row_per_host(fake: Callable[..., list[Any]]) -> None:
-    fake(limit=2)
-    t = drive(State(tab=1, multi=Multi(hosts=Field(f"a.host, 127.0.0.1 a.host {BAD_HOST}"))))
-
-    t.click("multi-start")
-
-    assert [(host, tally.stats.sent) for host, tally in t.model.multi.tallies] == [
-        ("a.host", 2),
-        ("127.0.0.1", 2),
-        (BAD_HOST, 0),
-    ]
-    assert f"{BAD_HOST}: gaierror" in t.screen()
-    assert [len(replies) for replies in t.model.multi.history] == [2, 2, 0]  # a line of the chart per host
-    assert view.multi_sheet(t.model)[2].startswith("3 hosts · 4/4 received, 0% loss · fastest")
+    assert not result[0].tool.running
 
 
 def test_the_palette_lists_stop_while_a_tool_runs() -> None:
-    t = drive(State(ping=Ping(running=True)))
+    t = drive(one(Ping(running=True)))
 
     t.press("ctrl+p")
 
@@ -203,15 +223,20 @@ def test_the_palette_lists_stop_while_a_tool_runs() -> None:
 
 def test_traceroute_lists_each_hop_once(fake: Callable[..., list[Any]]) -> None:
     fake(route)
-    t = drive(State(tab=2, trace=Trace(host=Field("192.0.2.1"))))
+    t = drive(one(Trace(host=TARGET)))
 
-    t.click("trace-start")
+    t.click("start-0")
 
-    assert [h.ttl for h in t.model.trace.hops] == [1, 2, 3]
+    assert [h.ttl for h in t.model.tool.hops] == [1, 2, 3]
     assert "name-10.0.0.1" in t.screen()
     assert "3 hops" in t.screen()
-    assert not t.model.trace.running
-    assert "Traceroute finished" in t.toasts
+    assert not t.model.tool.running
+    assert "Traceroute 192.0.2.1 finished" in t.toasts
+
+
+def _sent(m: State) -> int:
+    s = m.tool
+    return sum(tally.stats.sent for _, tally in s.tallies) if isinstance(s, Ping) else 0
 
 
 def _sent_after_stopping(keys: tuple[str, str]) -> tuple[list[int], Any]:
@@ -223,11 +248,11 @@ def _sent_after_stopping(keys: tuple[str, str]) -> tuple[list[int], Any]:
         await pilot.pause(0.3)
         await pilot.press(keys[1])
         await pilot.pause(0.3)  # a reply in flight when Stop was pressed is dropped
-        counts.append(pilot.model.ping.tally.stats.sent)
+        counts.append(_sent(pilot.model))
         await pilot.pause(0.3)
-        counts.append(pilot.model.ping.tally.stats.sent)
+        counts.append(_sent(pilot.model))
 
-    final = app.make(State(ping=LOCAL)).run(autopilot=script, headless=True)
+    final = app.make(one(LOCAL)).run(autopilot=script, headless=True)
     return counts, final
 
 
@@ -239,7 +264,7 @@ def test_a_shortcut_starts_and_stops_the_ping(fake: Callable[..., list[Any]], st
 
     assert counts[0] > 0
     assert counts[0] == counts[1]
-    assert not final.ping.running
+    assert not final.tool.running
     assert [c.closed for c in clients] == [True]
 
 
@@ -248,16 +273,16 @@ def test_the_stop_button_stops_the_job(fake: Callable[..., list[Any]]) -> None:
     counts: list[int] = []
 
     async def script(pilot: Any) -> None:
-        await pilot.click("ping-start")
+        await pilot.click("start-0")
         await pilot.pause(0.3)
-        await pilot.click("ping-stop")
+        await pilot.click("stop-0")
         await pilot.pause(0.3)
-        counts.append(pilot.model.ping.tally.stats.sent)
+        counts.append(_sent(pilot.model))
 
-    final = app.make(State(ping=LOCAL)).run(autopilot=script, headless=True)
+    final = app.make(one(LOCAL)).run(autopilot=script, headless=True)
 
     assert counts[0] > 0
-    assert not final.ping.running
+    assert not final.tool.running
     assert [c.closed for c in clients] == [True]
 
 
@@ -267,7 +292,7 @@ def test_typing_in_the_host_field_does_not_fire_a_shortcut() -> None:
     t.type("q?")  # q quits and ? is a key elsewhere, but here they are text
 
     assert t.running
-    assert t.model.ping.host.value == "1.1.1.1q?"
+    assert t.model.tool.host.value == "1.1.1.1 8.8.8.8q?"
     assert t.dialog is None
 
 
@@ -282,27 +307,125 @@ def test_each_dialog_opens_with_its_key_and_esc_gives_the_focus_back(key: str, t
     t.press("esc")
 
     assert t.dialog is None
-    assert t.focus == ("ping", "host")
+    assert t.focus == ("tabs", 0, "host")
 
 
-def test_switching_tabs_focuses_the_host_field() -> None:
+def test_a_new_tab_opens_with_its_own_inputs_and_the_focus() -> None:
     t = drive()
 
-    t.press("alt+2")
+    t.press("alt+t")
+    assert [s.kind for s in t.model.tabs] == ["ping", "trace"]
+    assert [s.id for s in t.model.tabs] == [0, 1]
+    assert (t.model.tab, t.focus) == (1, ("tabs", 1, "host"))
+    t.press("alt+1")
+    assert (t.model.tab, t.focus) == (0, ("tabs", 0, "host"))
+    t.press("ctrl+pgup")  # previous, from the first: the last
 
     assert t.model.tab == 1
-    assert t.focus == ("multi", "hosts")
 
 
 def test_the_palette_runs_a_command() -> None:
     t = drive()
 
     t.press("ctrl+p")
-    t.type("go to mtr")
+    t.type("new mtr tab")
     t.press("enter")
 
     assert t.dialog is None
-    assert t.model.tab == 3
+    assert (t.model.tab, t.model.tool.kind) == (1, "mtr")
+
+
+def test_a_tab_is_named_by_its_tool_and_target() -> None:
+    tabs = (Ping(), Ping(target="1.1.1.1 8.8.8.8"), Mtr(target="192.0.2.1"), Trace(target="a" * 30))
+
+    assert [s.label() for s in tabs] == ["Ping", "Ping 1.1.1.1 +1", "MTR 192.0.2.1", f"Trace {'a' * 17}…"]
+    assert tabs[2].label(8) == "MTR 192…"
+    t = drive(State(tabs=tabs, next_id=4))
+    assert "Ping 1.1.1.1 +1" in t.screen()
+
+
+def test_the_tabs_stop_at_the_cap_and_say_so() -> None:
+    t = drive()
+
+    for _ in range(MAX_TABS):
+        t.press("alt+p")
+
+    assert len(t.model.tabs) == MAX_TABS
+    assert any(f"{MAX_TABS} tabs open" in toast for toast in t.toasts)
+
+
+def test_closing_the_last_tab_leaves_a_fresh_ping() -> None:
+    t = drive(one(Mtr(target="192.0.2.1", started=1.0)))
+
+    t.press("alt+w")
+
+    assert [(s.kind, s.id, s.target) for s in t.model.tabs] == [("ping", 1, "")]
+    assert t.focus == ("tabs", 0, "host")
+
+
+def test_sessions_run_side_by_side_and_closing_a_tab_stops_only_its_job(fake: Callable[..., list[Any]]) -> None:
+    clients = fake(route)
+    seen: list[tuple[int, int, bool]] = []
+    closed: list[list[bool]] = []
+
+    async def script(pilot: Any) -> None:
+        await pilot.press("ctrl+r")  # the Ping in tab 1
+        await pilot.press("alt+m")
+        await pilot.press("ctrl+r")  # the MTR in tab 2
+        await pilot.pause(0.4)
+        ping, mtr = pilot.model.tabs
+        seen.append((_sent(pilot.model.set(tab=0)), len(mtr.hops), ping.running and mtr.running))
+        await pilot.press("alt+1")
+        await pilot.press("alt+w")  # closes the Ping: its job ends, the MTR goes on
+        await pilot.pause(0.3)
+        closed.append([c.closed for c in clients])
+        rounds = pilot.model.tool.hops[0].stats.sent
+        await pilot.pause(0.3)
+        seen.append((len(pilot.model.tabs), pilot.model.tool.hops[0].stats.sent - rounds, pilot.model.running))
+
+    app.make(one(LOCAL.set(host=Field("192.0.2.1")))).run(autopilot=script, headless=True)
+
+    sent, hops, both = seen[0]
+    assert sent > 0
+    assert hops == 3
+    assert both
+    tabs, more_rounds, running = seen[1]
+    assert (tabs, running) == (1, True)
+    assert more_rounds > 0
+    assert closed == [[True, False]]  # the Ping's client, then the MTR's
+
+
+def test_quit_is_a_command_with_its_key() -> None:
+    t = drive()
+
+    t.press("ctrl+p")
+    assert "ctrl+q" in t.screen()
+    assert "quit" in t.screen()
+    t.press("esc")
+    t.press("ctrl+q")
+
+    assert not t.running
+
+
+def test_the_menu_bar_runs_the_key_of_each_item() -> None:
+    after = app.picked(State(), "MTR")[0]  # File > New tab > MTR
+
+    assert [s.kind for s in after.tabs] == ["ping", "mtr"]
+    assert app.picked(State(), "Save report")[0] == State()  # its key does nothing before a run
+
+
+def test_the_menu_opens_with_its_key_and_picks_with_enter() -> None:
+    t = drive()
+
+    t.press("f10")
+    assert t.focus == ("menu",)
+    t.press("enter")
+    assert "Save report" in t.screen()  # File is open
+    for key in ("enter", "down", "enter"):  # New tab, Traceroute
+        t.press(key)
+
+    assert [s.kind for s in t.model.tabs] == ["ping", "trace"]
+    assert t.focus == ("tabs", 1, "host")
 
 
 def _edit(t: Tester, *values: str) -> None:
@@ -315,7 +438,7 @@ def _edit(t: Tester, *values: str) -> None:
 
 def test_a_setting_changes_what_the_job_uses(fake: Callable[..., list[Any]]) -> None:
     clients = fake(limit=1)
-    t = drive(State(ping=LOCAL))
+    t = drive(one(LOCAL))
 
     t.press("f2")
     _edit(t, "2.5", "100")
@@ -352,31 +475,194 @@ def test_saving_a_report_writes_text_and_svg(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     fake(limit=2)
-    t = drive(State(ping=LOCAL))
+    t = drive(one(LOCAL))
     t.press("ctrl+r")
 
     t.press("ctrl+s")
 
     txt = next(tmp_path.glob("icmpx-ping-127.0.0.1-*.txt"))
     assert txt.with_suffix(".svg").read_text(encoding="utf-8").startswith("<svg")
+    assert txt.with_suffix(".csv").read_text(encoding="utf-8").splitlines() == [
+        "host,addr,loss,sent,last,avg,best,worst,stdev",
+        "127.0.0.1,127.0.0.1,0%,2,1.50,1.50,1.50,1.50,0.00",
+    ]
     lines = txt.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "icmpx Ping report"
     assert "target:  127.0.0.1" in lines
     assert "summary: 2 sent, 2 received, 0% loss, min/avg/max/stdev = 1.50/1.50/1.50/0.00 ms" in lines
-    assert lines[-3:] == [
-        "seq  addr       ttl  rtt ms  status",
-        "2    127.0.0.1  64   1.50    ok",
-        "1    127.0.0.1  64   1.50    ok",
+    assert lines[-2:] == [
+        "host       addr       loss  sent  last  avg   best  worst  stdev",
+        "127.0.0.1  127.0.0.1  0%    2     1.50  1.50  1.50  1.50   0.00",
     ]
     assert "Report saved" in t.screen()
 
 
+def test_an_mtr_report_keeps_the_hostname_column(
+    fake: Callable[..., list[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    fake(route, limit=3)
+    t = drive(one(Mtr(host=TARGET)))
+    t.press("ctrl+r")
+
+    t.press("ctrl+s")
+
+    rows = next(tmp_path.glob("icmpx-mtr-192.0.2.1-*.csv")).read_text(encoding="utf-8").splitlines()
+    assert rows[0] == "hop,addr,hostname,loss,sent,last,avg,best,worst,stdev"
+    assert rows[3].startswith("3,192.0.2.1,name-192.0.2.1,0%,1,")
+    txt = next(tmp_path.glob("icmpx-mtr-192.0.2.1-*.txt")).read_text(encoding="utf-8")
+    assert "summary: round 1 · 3 hops · target reached" in txt
+
+
+def test_a_run_moves_the_focus_to_stop_and_back_to_the_hosts_when_it_ends() -> None:
+    t = drive(one(Ping(running=True)))
+    t.press("alt+1")
+    assert t.focus == ("stop-0",)  # no text cursor while frames come in
+
+    t.press("esc")
+
+    assert t.focus == ("tabs", 0, "host")
+
+
 def test_sorting_a_table_does_not_reach_the_table_of_another_tab() -> None:
-    t = drive(State(tab=1))
+    t = drive(State(tabs=(Ping(), Trace(id=1)), next_id=2))
     lines = t.screen().splitlines()
     row = next(i for i, line in enumerate(lines) if "stdev" in line)
 
-    t.send(Click(lines[row].index("stdev"), row))  # the ninth column; the ping table has five
-    t.press("alt+1")
+    t.send(Click(lines[row].index("stdev"), row))  # the ninth column; the traceroute table has four
+    t.press("alt+2")
 
-    assert "seq" in t.screen()
+    assert "hostname" in t.screen()
+
+
+def test_a_bad_host_shows_its_error_while_the_others_go_on() -> None:
+    hosts = (("a.host", update.Tally()), (BAD_HOST, update.Tally()))
+    m = one(Ping(running=True, run=1, started=1.0, tallies=hosts, history=((), ())))
+
+    m = update.got_ping(m, ((1, "gaierror: [Errno -2] Name or service not known"),), sid=0, run=1)
+    assert isinstance(m, State)
+    assert (m.tool.running, m.tool.error) == (True, f"{BAD_HOST}: gaierror: [Errno -2] Name or service not known")
+    m = update.got_ping(m, ((0, echo("192.0.2.1", 64, 1)),), sid=0, run=1)
+
+    assert isinstance(m, State)
+    assert isinstance(m.tool, Ping)
+    assert [t.stats.sent for _, t in m.tool.tallies] == [1, 0]
+    assert m.tool.running
+
+
+def test_more_hosts_than_the_cap_are_refused(fake: Callable[..., list[Any]]) -> None:
+    clients = fake()
+    t = drive(one(LOCAL.set(host=Field(" ".join(f"10.0.0.{i}" for i in range(11))))))
+
+    t.click("start-0")
+
+    assert "at most 10 hosts" in t.screen()
+    assert not clients
+
+
+def test_long_jobs_leave_the_shared_thread_pool_to_the_report(
+    fake: Callable[..., list[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one worker in the loop's pool, ten pinged hosts and a traceroute still all run, and a report saves."""
+    monkeypatch.chdir(tmp_path)
+    fake(route)
+    sent: list[list[int]] = []
+
+    async def script(pilot: Any) -> None:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+        await pilot.press("ctrl+r")  # ten hosts in one Ping tab
+        await pilot.press("alt+t")
+        await pilot.press("ctrl+r")  # a traceroute, which ends by itself
+        await pilot.pause(0.6)
+        await pilot.press("ctrl+s")  # its report: the writer needs the pool's one worker
+        await pilot.pause(0.3)
+        ping = pilot.model.tabs[0]
+        assert isinstance(ping, Ping)
+        sent.append([t.stats.sent for _, t in ping.tallies])
+
+    hosts = Field(" ".join(f"10.0.1.{i}" for i in range(10)))
+    app.make(one(LOCAL.set(host=hosts))).run(autopilot=script, headless=True)
+
+    assert len(sent[0]) == 10
+    assert all(n > 0 for n in sent[0])
+    assert list(tmp_path.glob("icmpx-trace-*.csv"))
+
+
+def test_saving_the_settings_keeps_the_interval_of_each_open_tab() -> None:
+    m = State(tabs=(Ping(interval=Field("0.2")), Ping(id=1, interval=Field("5"))), next_id=2)
+
+    m = update.applied(m, Prefs(dns=False, interval=2.0))
+
+    assert [s.interval.value for s in m.tabs if isinstance(s, Ping)] == ["0.2", "5"]
+    result = update.new_tab(m, "ping")
+    assert isinstance(result, tuple)
+    assert isinstance(result[0].tool, Ping)
+    assert result[0].tool.interval.value == "2"
+
+
+def test_the_ping_that_replaces_the_last_tab_takes_the_settings_interval() -> None:
+    t = drive(one(Mtr(), prefs=Prefs(interval=2.5)))
+
+    t.press("alt+w")
+
+    assert isinstance(t.model.tool, Ping)
+    assert t.model.tool.interval.value == "2.5"
+
+
+def grows(target: str, ttl: int, n: int) -> Reply:
+    """The target answers at hop 3 in the first round (3 probes); then the route is one hop longer."""
+    if (ttl == 3 and n <= 3) or ttl == 4:
+        return Reply(target, n, addr=target, rtt=4.0, ttl=60, type=ECHO_REPLY)
+    return Reply(target, n, addr=f"10.0.0.{ttl}", rtt=float(ttl), ttl=64, type=TIME_EXCEEDED)
+
+
+def test_mtr_follows_the_target_when_the_route_gets_longer(fake: Callable[..., list[Any]]) -> None:
+    fake(grows, limit=7)  # round one: hops 1-3; round two: hops 1-4
+
+    t = drive(one(Mtr(host=TARGET)))
+    t.click("start-0")
+
+    s = t.model.tool
+    assert isinstance(s, Mtr)
+    assert [h.addr for h in s.hops] == ["10.0.0.1", "10.0.0.2", "10.0.0.3", "192.0.2.1"]
+    assert s.end == 4
+    assert [h.stats.sent for h in s.hops] == [2, 2, 1, 1]  # hop 3 counts only the router: no mixed average
+    assert s.hops[2].stats.avg == 3.0
+    assert view.latency(s.trail) == [4.0, 4.0]
+    assert view.mtr_sheet(s)[2] == "round 2 · 4 hops · target reached · end-to-end avg 4.00 ms"
+
+
+def test_mtr_follows_the_target_when_the_route_gets_shorter(fake: Callable[..., list[Any]]) -> None:
+    def shrinks(target: str, ttl: int, n: int) -> Reply:
+        if ttl == 3 or (ttl == 2 and n > 3):
+            return Reply(target, n, addr=target, rtt=2.0, ttl=60, type=ECHO_REPLY)
+        return Reply(target, n, addr=f"10.0.0.{ttl}", rtt=1.0, ttl=64, type=TIME_EXCEEDED)
+
+    fake(shrinks, limit=5)  # round one: hops 1-3; round two: hops 1-2
+
+    t = drive(one(Mtr(host=TARGET)))
+    t.click("start-0")
+
+    assert isinstance(t.model.tool, Mtr)
+    assert (t.model.tool.end, len(t.model.tool.hops)) == (2, 2)
+
+
+def test_csv_cells_that_a_spreadsheet_would_run_are_quoted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    table = [("host", "avg"), ("=HYPERLINK(x)", "-"), ("+1", "@a"), ("-2", "1.50")]
+
+    report.write("r", "body", table, render(Text("x"), 1, 1))
+
+    rows = list(csv.reader((tmp_path / "r.csv").open(encoding="utf-8")))
+    assert rows == [["host", "avg"], ["'=HYPERLINK(x)", "-"], ["'+1", "'@a"], ["'-2", "1.50"]]
+
+
+def test_clear_stops_a_running_tab_first() -> None:
+    t = drive(one(Ping(running=True, run=1, started=1.0, tallies=(("a.host", update.Tally()),), history=((),))))
+
+    t.press("ctrl+p")
+    assert "clear" in t.screen()
+    t.press("esc")
+    t.press("ctrl+l")
+
+    assert (t.model.tool.running, t.model.tool.started, t.model.tool.tallies) == (False, 0.0, ())

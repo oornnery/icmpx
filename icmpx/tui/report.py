@@ -1,7 +1,8 @@
-"""Run reports: a plain-text summary and an SVG of the screen, written next to where icmpx runs."""
+"""Run reports: a plain-text summary, the table as CSV and an SVG of the screen, written where icmpx runs."""
 
 from __future__ import annotations
 
+import csv
 import re
 import time
 from pathlib import Path
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 STAMP = "%Y%m%d-%H%M%S"
 WHEN = "%Y-%m-%d %H:%M:%S"
 MAX_SLUG = 40  # characters of the target kept in the file name
+FORMULA = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet runs a cell starting so as a formula
 
 
 def slug(target: str) -> str:
@@ -44,12 +46,21 @@ def text(
     return "\n".join(lines) + "\n"
 
 
-def write(base: str, body: str, frame: Any) -> tuple[str, str]:
-    """Write `base`.txt and `base`.svg (the frame, through tuitela's exporter) in the current directory."""
-    txt, svg = Path(f"{base}.txt"), Path(f"{base}.svg")
+def write(base: str, body: str, table: Sequence[Sequence[str]], frame: Any) -> tuple[str, str, str]:
+    """Write `base`.txt, `base`.csv (`table`: the columns, then the rows) and `base`.svg (the frame, through
+    tuitela's exporter) in the current directory."""
+    txt, sheet, svg = Path(f"{base}.txt"), Path(f"{base}.csv"), Path(f"{base}.svg")
     txt.write_text(body, encoding="utf-8")
+    with sheet.open("w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([_cell(cell) for cell in row] for row in table)
     save_frame(frame, svg)
-    return str(txt), str(svg)
+    return str(txt), str(sheet), str(svg)
+
+
+def _cell(text: str) -> str:
+    """A CSV cell a spreadsheet shows as text: a host typed as "=HYPERLINK(...)" gets a leading quote. The lone
+    "-" of a missing value is no formula and stays as it is."""
+    return f"'{text}" if text.startswith(FORMULA) and text != "-" else text
 
 
 def name(tool: str, target: str, when: float) -> str:

@@ -1,8 +1,11 @@
 """The desktop app without a window: ardor's Tester with a fake Client (no network)."""
 
+import csv
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -13,6 +16,9 @@ from ardor.testing import Tester
 
 from icmpx import Hop, Reply, Stats, gui
 from icmpx.gui import jobs, state
+from icmpx.gui.commands import KEYS
+from icmpx.gui.pages import worst_loss
+from icmpx.gui.state import Session, new_session
 
 WAIT_S = 5.0
 HOPS = ("10.0.0.1", None, "192.0.2.9")  # the middle router never answers
@@ -60,6 +66,8 @@ def silent_probe(_client: FakeClient, target: str, *, ttl: int | None = None, **
 def _resolve(host: str) -> str:
     if host == "bad.invalid":
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    if ".." in host:
+        raise UnicodeError("encoding with 'idna' codec failed (label empty or too long)")  # what getaddrinfo raises
     return host
 
 
@@ -70,14 +78,21 @@ def tester(monkeypatch: pytest.MonkeyPatch) -> Iterator[Tester[gui.Icmp]]:
     monkeypatch.setattr(jobs, "reverse_dns", lambda addr: f"name-{addr}")
     monkeypatch.setattr(jobs, "ROUND_S", 0.01)
     monkeypatch.setattr(FakeClient, "used", [])
-    t = Tester(gui.build_app(gui.Icmp(ping_interval=0.01)))
+    t = Tester(gui.build_app(gui.Icmp(ping_interval=0.01, sessions=(new_session(1, "ping", 0.01),))))
     yield t
     t.close()
 
 
-def press(t: Tester[gui.Icmp], key: str) -> None:
-    """Click without `Tester.click`, which waits for every task to end; a running monitor never does."""
-    t.session.event(t.find(key).id, "click", None, t.name)
+def hit(t: Tester[gui.Icmp], combo: str) -> None:
+    """`Tester.press` without waiting for the running jobs."""
+    t.session.event("app", "key", combo, t.name)
+    t.session.drain()
+
+
+def press(t: Tester[gui.Icmp], key: str, event: str = "click") -> None:
+    """Send without `Tester.send`, which waits for every task to end; a running monitor never does."""
+    t.session.event(t.find(key).id, event, None, t.name)
+    t.session.drain()
 
 
 def wait_for(t: Tester[gui.Icmp], check: Callable[[gui.Icmp], bool]) -> None:
@@ -88,113 +103,328 @@ def wait_for(t: Tester[gui.Icmp], check: Callable[[gui.Icmp], bool]) -> None:
         time.sleep(0.01)
 
 
-def test_ping_adds_replies_and_stats(tester: Tester[gui.Icmp]) -> None:
-    tester.type("ping-host", "127.0.0.1")
-    press(tester, "ping-host-start")
-    wait_for(tester, lambda s: len(s.replies) >= 3)
-    stats = tester.state.ping_stats
-    assert stats is not None
-    assert stats.sent >= 3
-    assert stats.loss == 0
-    assert tester.state.replies[0].addr == "127.0.0.1"
-    tester.click("ping-host-stop")
+def current(s: gui.Icmp) -> Session:
+    x = s.find(s.current)
+    assert x is not None
+    return x
+
+
+def _sent(s: gui.Icmp) -> int:
+    x = current(s)
+    if not x.rows:
+        return 0
+    stats = x.rows[0][2]
+    assert isinstance(stats, Stats)
+    return stats.sent
+
+
+def open_tool(t: Tester[gui.Icmp], tool: str) -> int:
+    """Open a new session of `tool` from the palette, in a tab of its page; returns its id."""
+    press(t, "palette", f"item:new-{tool}")
+    assert t.page == tool
+    return t.state.current
+
+
+def test_the_app_starts_with_one_ping_session(tester: Tester[gui.Icmp]) -> None:
+    [x] = tester.state.sessions
+    assert (tester.page, x.tool, x.target.value, x.label) == ("ping", "ping", "1.1.1.1 8.8.8.8", "New Ping")
+    assert tester.find("ping-tabs").props["layout"] == {"root": {"tabs": ["1"], "active": "1"}}
+
+
+def test_ping_one_host_adds_stats_and_history(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "127.0.0.1")
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 3)
+    tester.click("stop-1")
+    x = current(tester.state)
+    [(host, addr, stats)] = x.rows
+    assert (host, addr, stats.loss) == ("127.0.0.1", "127.0.0.1", 0)
+    assert len(x.history) == stats.sent
+    assert x.label == "Ping 127.0.0.1"
+    assert tester.find("chart-1")
+    assert tester.find("table-1")
+
+
+def test_ping_has_one_row_and_series_per_host(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "127.0.0.1, 10.0.0.1 127.0.0.1")
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 2)
+    tester.click("stop-1")
+    x = current(tester.state)
+    assert [host for host, _, _ in x.rows] == ["127.0.0.1", "10.0.0.1"]
+    assert {len(column) for column in x.history} == {2}
+
+
+def test_ping_probes_the_hosts_at_once(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
+    both = threading.Barrier(2, timeout=WAIT_S)  # broken, and the job fails, if the probes come one after another
+    plain = FakeClient.probe
+
+    def together(client: FakeClient, target: str, *, size: int = 0, **_: object) -> Reply:
+        both.wait()
+        return plain(client, target, size=size)
+
+    monkeypatch.setattr(FakeClient, "probe", together)
+    tester.type("target-1", "127.0.0.1 10.0.0.1")
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 3 or bool(current(s).error))
+    tester.click("stop-1")
+    assert current(tester.state).error == ""
 
 
 def test_stop_stops_the_ping(tester: Tester[gui.Icmp]) -> None:
-    press(tester, "ping-host-start")
-    wait_for(tester, lambda s: len(s.replies) >= 2)
-    tester.click("ping-host-stop")  # settles: the background job has ended
-    count = len(tester.state.replies)
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 2)
+    tester.click("stop-1")  # settles: the background job has ended
+    count = _sent(tester.state)
     time.sleep(0.1)
     tester.session.drain()
-    assert not tester.state.ping_running
-    assert len(tester.state.replies) == count
+    assert not current(tester.state).running
+    assert _sent(tester.state) == count
 
 
 def test_ping_keeps_a_capped_history(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(state, "MAX_REPLIES", 5)
-    press(tester, "ping-host-start")
-    wait_for(tester, lambda s: s.ping_stats is not None and s.ping_stats.sent > 8)
-    tester.click("ping-host-stop")
-    assert len(tester.state.replies) == 5
+    monkeypatch.setattr(state, "MAX_ROUNDS", 5)
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) > 8)
+    tester.click("stop-1")
+    assert len(current(tester.state).history) == 5
 
 
-def test_bad_host_shows_an_error(tester: Tester[gui.Icmp]) -> None:
-    tester.type("ping-host", "bad.invalid")
-    tester.click("ping-host-start")  # the job fails at once, so waiting for it is fine
-    assert not tester.state.ping_running
-    assert "bad.invalid" in tester.state.ping_error
+def test_a_ping_with_no_resolvable_host_fails(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "bad.invalid")
+    tester.click("start-1")  # the job fails at once, so waiting for it is fine
+    x = current(tester.state)
+    assert not x.running
+    assert "bad.invalid" in x.error
     assert tester.find("error").props["title"] == "Ping failed"
 
 
-def test_multi_ping_has_one_row_per_host(tester: Tester[gui.Icmp]) -> None:
-    tester.navigate("multi")
-    tester.type("multi-hosts", "127.0.0.1, 10.0.0.1 127.0.0.1")
-    press(tester, "multi-hosts-start")
-    wait_for(tester, lambda s: bool(s.multi_rows) and s.multi_rows[0][1].sent >= 2)
-    tester.click("multi-hosts-stop")
-    assert [host for host, _ in tester.state.multi_rows] == ["127.0.0.1", "10.0.0.1"]
+def test_an_invalid_name_fails_and_gives_start_back(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "x..y")
+    tester.click("start-1")
+    x = current(tester.state)
+    assert (x.running, "x..y" in x.error) == (False, True)
+    assert tester.find("start-1")
+
+
+def test_an_unresolvable_host_does_not_stop_the_others(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "127.0.0.1 bad.invalid")
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 2)
+    press(tester, "stop-1")
+    x = current(tester.state)
+    assert [(host, addr) for host, addr, _ in x.rows] == [("127.0.0.1", "127.0.0.1"), ("bad.invalid", None)]
+    assert (x.error, x.rows[1][2].sent) == ("", 0)
+
+
+def test_a_ping_takes_at_most_ten_hosts(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", " ".join(f"10.0.0.{n}" for n in range(1, state.MAX_HOSTS + 2)))
+    tester.click("start-1")
+    assert not current(tester.state).running
+    assert tester.toasts[-1] == f"At most {state.MAX_HOSTS} hosts per ping"
+
+
+def test_each_ping_tab_has_its_own_interval(tester: Tester[gui.Icmp]) -> None:
+    second = open_tool(tester, "ping")
+    tester.change(f"interval-{second}", 3.0)
+    assert [x.interval for x in tester.state.sessions] == [0.01, 3.0]
+
+
+def test_stop_gives_the_thread_back_without_waiting_out_the_interval(tester: Tester[gui.Icmp]) -> None:
+    tester.change("interval-1", 10.0)
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 1)  # now in its 10 s pause
+    started = time.monotonic()
+    tester.click("stop-1")  # settles: waits for the job to end
+    assert time.monotonic() - started < 1
+
+
+def test_more_running_sessions_than_ardors_default_pool(tester: Tester[gui.Icmp]) -> None:
+    ids = [1, *(open_tool(tester, "ping") for _ in range(5))]
+    for sid in ids:
+        hit(tester, str(ids.index(sid) + 1))  # its tab
+        press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: all(x.rows and x.rows[0][2].sent >= 1 for x in s.sessions))
+    assert len(ids) > 4  # ardor's default `workers`
+
+
+def test_sessions_run_at_once_and_keep_their_own_results(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "127.0.0.1")
+    second = open_tool(tester, "ping")
+    tester.type(f"target-{second}", "10.0.0.1")
+    press(tester, f"start-{second}")
+    hit(tester, "1")
+    press(tester, "start-1")
+    wait_for(tester, lambda s: all(x.running and len(x.rows) == 1 and x.rows[0][2].sent >= 2 for x in s.sessions))
+    assert [x.rows[0][0] for x in tester.state.sessions] == ["127.0.0.1", "10.0.0.1"]
+    assert tester.find("nav-ping").props["badge"] == "2 live"
+    assert tester.state.ping_tabs.panes[0].tabs == ("1", str(second))
+    hit(tester, "2")
+    press(tester, f"stop-{second}")
+    tester.session.drain()
+    assert tester.state.sessions[0].running  # the other one goes on
+    hit(tester, "1")
+    press(tester, "stop-1")
+
+
+def test_closing_a_tab_stops_its_job(tester: Tester[gui.Icmp]) -> None:
+    second = open_tool(tester, "mtr")
+    press(tester, f"start-{second}")
+    wait_for(tester, lambda s: bool(current(s).rows))
+    tester.session.event(tester.find("mtr-tabs").id, "change", {"root": None}, tester.name)  # its x
+    tester.session.drain()
+    assert [x.id for x in tester.state.sessions] == [1]
+    deadline = time.monotonic() + WAIT_S
+    while tester.session.tasks:
+        assert time.monotonic() < deadline, "the job never stopped"
+        time.sleep(0.01)
+
+
+def test_close_from_the_menu_leaves_an_empty_page(tester: Tester[gui.Icmp]) -> None:
+    tester.send("menubar", "item:0:close")
+    assert (tester.state.sessions, tester.state.ping_tabs.root) == ((), None)
+    tester.click("new-ping")  # the page's own New button
+    assert len(tester.state.ping_tabs.panes[0].tabs) == 1
+
+
+def test_tabs_are_capped_per_tool(tester: Tester[gui.Icmp]) -> None:
+    for _ in range(state.MAX_SESSIONS + 2):
+        tester.send("palette", "item:new-trace")
+    assert sum(x.tool == "trace" for x in tester.state.sessions) == state.MAX_SESSIONS
+    assert tester.toasts[-1].startswith("At most")
 
 
 def test_traceroute_lists_hops(tester: Tester[gui.Icmp]) -> None:
-    tester.navigate("trace")
-    tester.click("trace-host-start")
-    assert [h.addr for h in tester.state.hops] == list(HOPS)
-    assert tester.state.hops[0].hostname == "name-10.0.0.1"
-    assert not tester.state.trace_running
-    assert tester.find("trace-table")
+    sid = open_tool(tester, "trace")
+    tester.click(f"start-{sid}")
+    x = current(tester.state)
+    assert [h.addr for h in x.rows] == list(HOPS)
+    assert x.rows[0].hostname == "name-10.0.0.1"
+    assert not x.running
+    assert x.label == "Traceroute 1.1.1.1"
+    assert tester.find(f"table-{sid}")
 
 
 def test_stop_ends_a_trace_within_a_hop(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(FakeClient, "probe", silent_probe)
-    tester.navigate("trace")
-    press(tester, "trace-host-start")
-    wait_for(tester, lambda s: bool(s.hops))  # the table fills hop by hop
+    sid = open_tool(tester, "trace")
+    press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: bool(current(s).rows))  # the table fills hop by hop
     started = time.monotonic()
-    tester.click("trace-host-stop")  # settles: the background job has ended
+    tester.click(f"stop-{sid}")  # settles: the background job has ended
     assert time.monotonic() - started < tester.state.trace_probes * PROBE_S * 3
-    assert len(tester.state.hops) < tester.state.max_hops
+    assert len(current(tester.state).rows) < tester.state.max_hops
     assert not tester.session.tasks
 
 
 def test_answers_from_an_earlier_run_are_dropped() -> None:
-    s = gui.Icmp(ping_running=True, ping_run=2, trace_running=True, trace_run=2).draft()
-    s.ping_reply((Reply("127.0.0.1", 1, addr="127.0.0.1", rtt=1.0, type=0), Stats()), run=1)
-    s.trace_done(None, run=1)
-    assert (s.replies, s.ping_stats) == ((), None)
-    assert s.trace_running
+    s = gui.Icmp().draft()
+    s._put(1, running=True, run=2)
+    reply = Reply("127.0.0.1", 1, addr="127.0.0.1", rtt=1.0, type=0)
+    s.progress((("127.0.0.1", "127.0.0.1", reply, Stats()),), sid=1, run=1)
+    s.done(None, sid=1, run=1)
+    s.progress((), sid=7, run=1)  # a closed session
+    x = current(s)
+    assert (x.rows, x.history, x.running) == ((), (), True)
 
 
 def test_mtr_accumulates_per_hop_stats(tester: Tester[gui.Icmp]) -> None:
-    tester.navigate("mtr")
-    press(tester, "mtr-host-start")
-    wait_for(tester, lambda s: bool(s.mtr_rows) and s.mtr_rows[0][2].sent >= 3)
-    tester.click("mtr-host-stop")
-    rows = {ttl: (name, stats.loss) for ttl, name, stats in tester.state.mtr_rows}
+    sid = open_tool(tester, "mtr")
+    press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: bool(current(s).rows) and current(s).rows[0][3].sent >= 3 and current(s).rows[0][2])
+    tester.click(f"stop-{sid}")
+    x = current(tester.state)
+    rows = {ttl: (addr, host, stats.loss) for ttl, addr, host, stats in x.rows}
     assert sorted(rows) == [1, 2, 3]
-    assert rows[1] == ("10.0.0.1", 0)
-    assert rows[2] == ("*", 100)
-    assert not tester.state.mtr_running
+    assert rows[1] == ("10.0.0.1", "name-10.0.0.1", 0)
+    assert rows[2] == ("*", "", 100)
+    assert x.addr == "1.1.1.1"
+    assert not x.running
+    assert tester.find(f"chart-{sid}")
 
 
-def test_closing_cancels_running_jobs(tester: Tester[gui.Icmp]) -> None:
-    press(tester, "ping-host-start")
-    wait_for(tester, lambda s: bool(s.replies))
+def test_mtr_lookups_do_not_hold_up_the_probes(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
+    slow = threading.Event()
+    monkeypatch.setattr(jobs, "reverse_dns", lambda addr: slow.wait(WAIT_S) and f"name-{addr}")
+    sid = open_tool(tester, "mtr")
+    press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: bool(current(s).rows) and current(s).rows[0][3].sent >= 3)  # no lookup has ended
+    assert current(tester.state).rows[0][2] == ""
+    slow.set()
+    wait_for(tester, lambda s: current(s).rows[0][2] == "name-10.0.0.1")
+    tester.click(f"stop-{sid}")
+
+
+def test_mtr_follows_a_route_that_grows(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
+    sid = open_tool(tester, "mtr")
+    press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: len(current(s).rows) == len(HOPS) and current(s).rows[0][3].sent >= 2)
+    monkeypatch.setitem(globals(), "HOPS", ("10.0.0.1", None, "10.0.0.7", "192.0.2.9"))  # one router more
+    wait_for(tester, lambda s: len(current(s).rows) == 4 and current(s).rows[3][1] == "192.0.2.9")
+    press(tester, f"stop-{sid}")
+
+
+def test_worst_loss_needs_a_loss_and_picks_the_shallowest_hop() -> None:
+    lossy, clean, silent = Stats(sent=4, received=2), Stats(sent=4, received=4), Stats(sent=4)
+    assert worst_loss(((1, "a", "", clean), (2, "*", "", silent), (3, "b", "", clean))) == (0.0, None)
+    assert worst_loss(((1, "a", "", clean), (2, "b", "", lossy), (3, "c", "", lossy))) == (50.0, 2)
+
+
+def test_mtr_skips_hostnames_when_the_setting_is_off(tester: Tester[gui.Icmp]) -> None:
+    tester.navigate("settings")
+    tester.change("resolve", False)
+    sid = open_tool(tester, "mtr")
+    press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: len(current(s).rows) == len(HOPS) and current(s).rows[0][3].sent >= 2)
+    tester.click(f"stop-{sid}")
+    assert {host for _, _, host, _ in current(tester.state).rows} == {""}
+
+
+def test_export_saves_the_results_as_csv(tester: Tester[gui.Icmp], tmp_path: Path) -> None:
+    assert "item:export" not in tester.find("palette").events  # nothing to export yet: left out
+    sid = open_tool(tester, "trace")
+    tester.send("palette", "item:toggle")
+    target = tmp_path / "trace.csv"
+    tester.transport.file_answers.append(str(target))
+    tester.send("palette", "item:export")
+    wait_for(tester, lambda _: f"Saved {target}" in tester.toasts)  # the dialog answers from another thread
+    rows = list(csv.reader(target.open(encoding="utf-8")))
+    assert rows[0] == ["hop", "address", "hostname", "probe1_ms", "probe2_ms", "probe3_ms"]
+    assert rows[1] == ["1", "10.0.0.1", "name-10.0.0.1", "2.000", "2.000", "2.000"]
+    assert rows[2][:4] == ["2", "", "", ""]
+    assert len(rows) == 1 + len(HOPS)
+    assert tester.state.current == sid
+
+
+def test_closing_the_app_cancels_running_jobs(tester: Tester[gui.Icmp]) -> None:
+    press(tester, "start-1")
+    wait_for(tester, lambda s: bool(current(s).rows))
     assert tester.try_close()
     assert not tester.session.tasks
 
 
-def test_a_palette_command_starts_a_tool(tester: Tester[gui.Icmp]) -> None:
-    tester.send("palette", "item:toggle-trace")  # the trace ends by itself, so waiting for it is fine
-    assert tester.page == "trace"
-    assert [h.addr for h in tester.state.hops] == list(HOPS)
+def test_quit_is_in_the_palette_and_the_menu_bar(tester: Tester[gui.Icmp]) -> None:
+    assert "Quit" in [item.get("text") for item in tester.find("palette").props["items"]]
+    bar = tester.find("menubar").props["menus"]
+    menus = {menu["label"]: [item.get("text") for item in menu["items"]] for menu in bar}
+    assert list(menus) == ["File", "View", "Tools", "Help"]
+    assert "Quit" in menus["File"]
+    assert {"ctrl+q", "ctrl+w", "w"} <= set(KEYS)  # w: Ctrl+W never reaches the page in a browser
+    tester.send("menubar", "item:0:0:new-mtr")
+    assert (tester.page, current(tester.state).tool) == ("mtr", "mtr")
 
 
-def test_shortcuts_switch_page_and_run_the_current_tool(tester: Tester[gui.Icmp]) -> None:
-    tester.press("3")
-    assert tester.page == "trace"
+def test_shortcuts_jump_to_sessions_and_run_the_current_one(tester: Tester[gui.Icmp]) -> None:
+    first = open_tool(tester, "trace")
+    second = open_tool(tester, "trace")
+    tester.press("1")  # the tabs of the page on screen
+    assert tester.state.current == first
+    tester.press("2")
+    assert tester.state.current == second
     tester.press("s")
-    assert len(tester.state.hops) == len(HOPS)
+    assert len(current(tester.state).rows) == len(HOPS)
+    tester.press("n")
+    assert current(tester.state).tool == "trace"
     tester.press(",")
     assert tester.page == "settings"
 
@@ -205,10 +435,11 @@ def test_a_tool_uses_the_settings(tester: Tester[gui.Icmp]) -> None:
     tester.change("size", 64)
     tester.change("probes-per-hop", 1)
     tester.change("resolve", False)
-    tester.send("palette", "item:toggle-trace")
+    open_tool(tester, "trace")
+    tester.send("palette", "item:toggle")
     assert set(FakeClient.used) == {(2.5, 64)}
     assert len(FakeClient.used) == len(HOPS)  # one probe per hop
-    assert tester.state.hops[0].hostname is None
+    assert current(tester.state).rows[0].hostname is None
 
 
 def test_settings_stay_in_range(tester: Tester[gui.Icmp]) -> None:
@@ -226,8 +457,10 @@ def test_the_theme_setting_changes_the_theme(tester: Tester[gui.Icmp]) -> None:
     assert (tester.state.theme, tester.session.theme) == ("dark", "dark")
     tester.change("theme", "neon")  # not an option: ignored
     assert tester.state.theme == "dark"
-    tester.send("palette", "item:theme")
+    tester.send("palette", "item:theme-light")
     assert tester.session.theme == "light"
+    tester.send("menubar", "item:1:0:1")  # View > Dark, a radio
+    assert tester.state.theme == "dark"
 
 
 def test_the_header_toggle_records_the_theme(tester: Tester[gui.Icmp]) -> None:
