@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from tuitela import Field
-from tuitela.testing import Tester
+from tuitela.testing import Click, Tester
 
 from icmpx import Reply
 from icmpx._models import ECHO_REPLY, TIME_EXCEEDED
@@ -189,6 +189,16 @@ def test_multi_ping_keeps_one_row_per_host(fake: Callable[..., list[Any]]) -> No
         (BAD_HOST, 0),
     ]
     assert f"{BAD_HOST}: gaierror" in t.screen()
+    assert [len(replies) for replies in t.model.multi.history] == [2, 2, 0]  # a line of the chart per host
+    assert view.multi_sheet(t.model)[2].startswith("3 hosts · 4/4 received, 0% loss · fastest")
+
+
+def test_the_palette_lists_stop_while_a_tool_runs() -> None:
+    t = drive(State(ping=Ping(running=True)))
+
+    t.press("ctrl+p")
+
+    assert "stop Ping" in t.screen()
 
 
 def test_traceroute_lists_each_hop_once(fake: Callable[..., list[Any]]) -> None:
@@ -359,3 +369,14 @@ def test_saving_a_report_writes_text_and_svg(
         "1    127.0.0.1  64   1.50    ok",
     ]
     assert "Report saved" in t.screen()
+
+
+def test_sorting_a_table_does_not_reach_the_table_of_another_tab() -> None:
+    t = drive(State(tab=1))
+    lines = t.screen().splitlines()
+    row = next(i for i, line in enumerate(lines) if "stdev" in line)
+
+    t.send(Click(lines[row].index("stdev"), row))  # the ninth column; the ping table has five
+    t.press("alt+1")
+
+    assert "seq" in t.screen()

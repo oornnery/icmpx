@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=icmpx
+Comment=ICMP ping, traceroute and MTR
+Exec=AppRun
+Icon=icmpx
+Categories=Network;
+Terminal=false

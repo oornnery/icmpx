@@ -36,7 +36,7 @@ def shell(s: Icmp):
                 yield _nav(s, job)
             yield SidebarFooter(_nav(s, "settings"))
         with Page():
-            with Header():
+            with Header(pad=0):  # the trigger lines up with the page content
                 yield SidebarTrigger(Icmp.collapsed)
                 yield Spacer()
                 yield SearchButton("Commands...", shortcut=PALETTE_KEY)

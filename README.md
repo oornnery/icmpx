@@ -19,10 +19,10 @@ for loops, and a command line with a terminal UI and a desktop UI.
 With [uv](https://docs.astral.sh/uv/), every command runs straight from PyPI:
 
 ```bash
-uvx icmpx                                            # terminal UI
-uvx icmpx ping 1.1.1.1 -c 4
-uvx icmpx trace 1.1.1.1
-uvx --python 3.14 --from 'icmpx[desktop]' icmpx gui  # desktop UI
+uvx icmpx@latest                                        # terminal UI
+uvx icmpx@latest ping 1.1.1.1 -c 4
+uvx icmpx@latest trace 1.1.1.1
+uvx --python 3.14 --from 'icmpx[desktop]@latest' icmpx gui  # desktop UI
 ```
 
 ## Install
@@ -107,6 +107,7 @@ settings and reports. Built on [tuitela](https://pypi.org/project/tuitela/).
 | `ctrl+p`      | command palette                                    |
 | `ctrl+t`      | theme picker                                       |
 | `f1`          | keys                                               |
+| `?`           | help (outside a text field)                        |
 | `f2`          | settings (timeout, payload, interval, hops, look)  |
 | `q`, `ctrl+c` | quit                                               |
 

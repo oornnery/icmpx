@@ -41,7 +41,8 @@ Rows = tuple[tuple[str, ...], ...]
 Sheet = tuple[tuple[str, ...], Rows, str]  # columns, rows and the summary line: the page and the report share it
 STATS_COLUMNS = ("loss", "sent", "last", "avg", "best", "worst", "stdev")
 CHART_HEIGHT = 8  # rows of the ping latency chart
-BARS_WIDTH = 30  # columns of the average-latency bars beside the multi-ping and MTR tables
+LINE_COLORS = ("$primary", "$success", "$warning", "$error", "$secondary")  # one per multi-ping host, in turn
+BARS_WIDTH = 30  # columns of the average-latency bars beside the MTR table
 REPORT_SIZE = (120, 36)  # columns and rows of the SVG of a report
 
 
@@ -77,7 +78,22 @@ def ping_sheet(m: State) -> Sheet:
 
 def multi_sheet(m: State) -> Sheet:
     rows = tuple((host, t.addr or "-", *_stats_cells(t.stats)) for host, t in m.multi.tallies)
-    return ("host", "addr", *STATS_COLUMNS), rows, f"{len(rows)} hosts"
+    return ("host", "addr", *STATS_COLUMNS), rows, _multi_summary(m)
+
+
+def _multi_summary(m: State) -> str:
+    """All hosts together, then the fastest and the slowest by average."""
+    tallies = m.multi.tallies
+    sent = sum(t.stats.sent for _, t in tallies)
+    received = sum(t.stats.received for _, t in tallies)
+    text = f"{len(tallies)} hosts"
+    if not sent:
+        return text
+    text += f" · {received}/{sent} received, {100 * (sent - received) / sent:.0f}% loss"
+    timed = sorted((t.stats.avg, host) for host, t in tallies if t.stats.avg is not None)
+    if timed:
+        text += f" · fastest {timed[0][1]} {timed[0][0]:.2f} ms · slowest {timed[-1][1]} {timed[-1][0]:.2f} ms"
+    return text
 
 
 def trace_sheet(m: State) -> Sheet:
@@ -136,7 +152,9 @@ def _controls(field: Field, label: str, tool: Tool, tab: str, *extra: Any) -> Ro
 
 def _table(m: State, chart: Any = None) -> Panel | Row:
     columns, rows, _ = SHEETS[m.name](m)
-    table = Panel(Table(rows, columns=columns, empty=EMPTY.get(m.name, "press Start or enter")), grow=1)
+    table = Panel(
+        Table(rows, columns=columns, empty=EMPTY.get(m.name, "press Start or enter"), key=f"{m.name}-table"), grow=1
+    )
     return table if chart is None else Row(table, Panel(chart, title="avg ms", width=BARS_WIDTH))
 
 
@@ -166,7 +184,11 @@ def ping_page(m: State) -> Iterator[Any]:
 def multi_page(m: State) -> Iterator[Any]:
     p = m.multi
     yield _controls(p.hosts, "hosts", p, "multi")
-    yield _table(m, _bars((host, t.stats.avg) for host, t in p.tallies))
+    colors = [LINE_COLORS[i % len(LINE_COLORS)] for i in range(len(p.history))]
+    lines = LineChart([latency(replies) for replies in p.history] or [[]], colors=colors or LINE_COLORS, minimum=0)
+    legend = Row(*(Text(f"━ {host}", style=color) for (host, _), color in zip(p.tallies, colors, strict=True)), gap=2)
+    yield Panel(lines, legend, title="rtt ms", height=CHART_HEIGHT + 3)
+    yield _table(m)
 
 
 def trace_page(m: State) -> Iterator[Any]:
@@ -191,8 +213,16 @@ def _body(m: State) -> Iterator[Any]:
 
 def view(m: State) -> Iterator[Any]:
     yield Tabs(TABS, m.tab, on_change=set_tab, body=_body(m), grow=1)
+    keys = (
+        ("ctrl+r", "stop" if m.running else "start"),
+        ("ctrl+p", "commands"),
+        ("ctrl+t", "theme"),
+        ("f2", "settings"),
+        ("?", "help"),
+        ("q", "quit"),
+    )
     yield Row(
-        Footer(grow=1),
+        Footer(keys, grow=1),  # the keys worth a glance; f1 and the palette list every one
         Button("Settings", on_click=open_settings, key="settings"),
         Button(f"Theme: {look.theme.name}", on_click=pick_theme, key="theme"),
         gap=1,

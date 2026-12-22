@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.2] - 2026-12-21
+
+### Added
+
+- Terminal UI: the multi-ping tab draws one latency line per host, each in its own color, with a legend and a
+  summary of all hosts (received, loss, fastest and slowest).
+- Terminal UI: `?` opens the help again, and the footer names the palette, theme, settings and help keys.
+
+### Fixed
+
+- Terminal UI: sorting a table by a column and switching to a tab with fewer columns crashed with `IndexError`.
+
 ## [0.2.1] - 2026-12-21
 
 ### Added
