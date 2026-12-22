@@ -46,7 +46,7 @@ MAX_HOSTS = 10  # per ping, as in the terminal UI
 MAX_ROUNDS = 60  # ping rounds kept for the chart, per host
 MAX_RECENT = 50  # runs kept in the sidebar and the store
 MAX_SAVED = 50
-RESULT_BYTES = 128 * 1024  # of kept results, newest first: half of what ardor's store takes in all
+RESULT_BYTES = 256 * 1024  # of one run's results: MAX_RECENT of them fit in the 16 MiB of `App.data`
 DAY_S = 86400
 MAX_TARGET = 1024  # characters of a target kept in the store: ten long host names
 THEMES = ("light", "dark", "system")
@@ -183,7 +183,8 @@ class Icmp(State):
     recent: tuple[Recent, ...] = ()  # newest first
     saved: tuple[Saved, ...] = ()
     query: Field = Field("")  # the sidebar filter
-    prefs: Any = None  # ardor's `app.prefs`: recent, saved and the settings are written there when they change
+    prefs: Any = None  # ardor's `app.prefs`: the settings, look and saved targets are written there when they change
+    data: Any = None  # ardor's `app.data`: the recent runs with their results
     socket_mode: str = ""  # shown in the status bar
     version: str = ""
 
@@ -212,8 +213,8 @@ class Icmp(State):
 
     # tabs
 
-    def open(self, tool: str, target: str | None = None) -> None:
-        """A new tab of `tool`, with the defaults from the settings."""
+    def open(self, tool: str, target: str | None = None, pane: int | None = None) -> None:
+        """A new tab of `tool`, with the defaults from the settings, in that pane (ardor's choice when None)."""
         if tool not in TOOLS:  # the value comes from the page
             return
         if len(self.sessions) >= MAX_SESSIONS:
@@ -223,12 +224,16 @@ class Icmp(State):
         options = {name: getattr(self, setting) for name, setting in OPTIONS.items()}
         x = new_session(sid, tool, **options)
         self.sessions = (*self.sessions, x if target is None else x.set(target=Field(target)))
-        self.tabs = open_doc(self.tabs, str(sid))
+        self.tabs = open_doc(self.tabs, str(sid), pane)
         self.current = sid
 
     def new_tab(self) -> None:
         """A Ping tab: the tool is picked in the tab."""
         self.open("ping")
+
+    def new_tab_in(self, pane: int) -> None:
+        """The + of that pane. Not a default on `new_tab`: ardor sends a value only to a required parameter."""
+        self.open("ping", pane=pane)
 
     def show(self, sid: int) -> None:
         if self.find(sid) is not None:
@@ -370,10 +375,11 @@ class Icmp(State):
     def _remember(self, s: Session) -> None:
         """A finished run goes first in the recent list and replaces any older run of the same tool and target."""
         result = {"options": {name: getattr(s, name) for name in OPTIONS}, **history.pack(s)}
-        entry = (s.tool, s.started[:MAX_TARGET], round(s.began or time.time()), s.summary, result)
+        kept = result if len(json.dumps(result)) <= RESULT_BYTES else None
+        entry = (s.tool, s.started[:MAX_TARGET], round(s.began or time.time()), s.summary, kept)
         rest = tuple(r for r in self.recent if r[:2] != entry[:2])
-        self.recent = _fit((entry, *rest)[:MAX_RECENT])
-        self._store("recent", self.recent)
+        self.recent = (entry, *rest)[:MAX_RECENT]
+        self._store("recent", self.recent, self.data)
 
     def reopen(self, entry: Any) -> None:
         """Show the results of a recent (tool, target) as they were when it ended; Start runs it again."""
@@ -421,13 +427,15 @@ class Icmp(State):
 
     def clear_recent(self) -> None:
         self.recent = ()
-        self._store("recent", ())
+        self._store("recent", (), self.data)
+        self._store("recent", ())  # 0.2.4 and older kept them in the prefs
 
-    def _store(self, key: str, value: Any) -> None:
-        if self.prefs is None:
+    def _store(self, key: str, value: Any, store: Any = None) -> None:
+        """Write to `store`, or to the prefs."""
+        if (store := store or self.prefs) is None:
             return
         try:
-            self.prefs.set(key, value)
+            store.set(key, value)
         except ValueError as exc:  # too big or not JSON: the values stay in memory
             toast(f"Could not save {key}: {exc}", tone="destructive")
 
@@ -516,7 +524,17 @@ class Icmp(State):
         quit_app()
 
 
-def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
+def _stored_runs(prefs: Any, data: Any, default: tuple[Recent, ...]) -> Any:
+    """The recent runs from the data; before the first run is stored there, those 0.2.4 and older left in the prefs.
+    That old copy goes once the data has been read back from the disk, not before."""
+    if not isinstance(runs := data.get("recent"), list):
+        return prefs.get("recent", list(default))
+    if prefs.get("recent"):
+        prefs.set("recent", [])
+    return runs
+
+
+def restore(state: Icmp, prefs: Any, data: Any, theme: str) -> Icmp:
     """The state with what the store kept; the state's own values where it kept nothing. Anything malformed is
     dropped and a number out of range is brought back into it: a broken file is never fatal."""
     latest = time.time() + DAY_S  # a run time past this is not real
@@ -524,7 +542,7 @@ def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
     settings = {k: _setting(k, v) for k, v in stored.items() if k in SETTINGS} if isinstance(stored, dict) else {}
     recent = tuple(
         (tool, target, when, summary, *(result or (None,)))
-        for tool, target, when, summary, *result in _rows(prefs.get("recent", list(state.recent)), 4, 5)
+        for tool, target, when, summary, *result in _rows(_stored_runs(prefs, data, state.recent), 4, 5)
         if tool in TOOLS
         and isinstance(target, str)
         and _number(when)
@@ -541,7 +559,8 @@ def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
     mode = theme if theme in THEMES else state.theme
     changes = {k: v for k, v in settings.items() if v is not None}
     look = _look(prefs.get("look"), state.look)
-    s = state.set(prefs=prefs, look=look, recent=recent, saved=saved, collapsed=collapsed, theme=mode, **changes)
+    kept = {"recent": recent, "saved": saved, "collapsed": collapsed, "look": look, "theme": mode}
+    s = state.set(prefs=prefs, data=data, **kept, **changes)
     options = {name: getattr(s, setting) for name, setting in OPTIONS.items()}
     return s.set(sessions=tuple(x.set(**options) if not x.run else x for x in s.sessions))
 
@@ -553,16 +572,6 @@ def _number(value: Any) -> bool:
 def entry_key(tool: str, target: str) -> str:
     """A key for a recent or saved row that follows the entry, not its place in the list."""
     return f"{tool}-{zlib.crc32(target.encode()):08x}"
-
-
-def _fit(recent: tuple[Recent, ...]) -> tuple[Recent, ...]:
-    """Every entry, with the results of the newest ones that fit in `RESULT_BYTES`."""
-    kept: list[Recent] = []
-    room = RESULT_BYTES
-    for tool, target, when, summary, result in recent:
-        room -= len(json.dumps(result))
-        kept.append((tool, target, when, summary, result if room >= 0 else None))
-    return tuple(kept)
 
 
 def _results(run: Recent) -> dict[str, Any] | None:

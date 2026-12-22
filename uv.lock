@@ -400,7 +400,7 @@ wheels = [
 
 [[package]]
 name = "icmpx"
-version = "0.2.4"
+version = "0.2.5"
 source = { editable = "." }
 dependencies = [
     { name = "tuitela" },
@@ -425,7 +425,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "pyardor", extras = ["qt"], marker = "python_full_version >= '3.14' and extra == 'desktop'", specifier = ">=0.0.41" },
+    { name = "pyardor", extras = ["qt"], marker = "python_full_version >= '3.14' and extra == 'desktop'", specifier = ">=0.0.43" },
     { name = "tuitela", specifier = ">=0.3.2" },
 ]
 provides-extras = ["desktop"]
@@ -716,15 +716,15 @@ wheels = [
 
 [[package]]
 name = "pyardor"
-version = "0.0.41"
+version = "0.0.43"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pywebview" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/59/e9/dc4539a77529425c20ee05a2fad38385488f92c44bcd32fe14655ee3c1ab/pyardor-0.0.41.tar.gz", hash = "sha256:2eaa7d9bf4d38494dc242431bd045a687478ab96ade1b450639c8d279d025496", size = 2909472, upload-time = "2026-12-22T04:21:39.397Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/28/ae/378fdc4826e4cc6cc87e6060bb1f3e6709524e65eef00c9f486209f2f250/pyardor-0.0.43.tar.gz", hash = "sha256:343aaa245fe419b8ac7875786518d539339d06bde806e3910649b4987ce5a0b1", size = 2921869, upload-time = "2026-12-22T19:16:08.365Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/51/6d/ddd0e2a53467e6bc27c25bc716ff0850d430038d12a25359fda3a11311d9/pyardor-0.0.41-py3-none-any.whl", hash = "sha256:43c4b44d8edf6d23ac4f12fc0a11c469ec11b684a874656948393c1eca86bff4", size = 3063705, upload-time = "2026-12-22T04:21:37.922Z" },
+    { url = "https://files.pythonhosted.org/packages/65/c2/a25eacc3ef2d741a7277f9f018d94ca3cce5243373498149f855727936ca/pyardor-0.0.43-py3-none-any.whl", hash = "sha256:11e8f5922dfda42841be13904374283961df4834b74d268e805df6f13022c47e", size = 3088980, upload-time = "2026-12-22T19:16:06.639Z" },
 ]
 
 [package.optional-dependencies]
