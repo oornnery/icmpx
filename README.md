@@ -139,7 +139,7 @@ PNG. Settings, theme, colors and history are kept between runs. Built on [ardor]
 
 ## Screenshots
 
-Dark is the default look of both UIs; every screenshot here comes from real pings to `1.1.1.1`.
+Dark is the default look of both UIs.
 
 | Desktop, light theme                                                                                       | Desktop, settings                                                                                          |
 | ---------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |

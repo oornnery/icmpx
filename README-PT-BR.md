@@ -143,7 +143,7 @@ e histórico ficam guardados entre execuções. Feita com [ardor](https://pypi.o
 
 ## Capturas de tela
 
-O escuro é o visual padrão das duas interfaces; todas as capturas vêm de pings reais para `1.1.1.1`.
+O escuro é o visual padrão das duas interfaces.
 
 | Desktop, tema claro                                                                                          | Desktop, configurações                                                                                              |
 | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
