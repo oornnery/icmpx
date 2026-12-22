@@ -2,49 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
-## [0.4.0] - 2026-12-22
-
-### Added
-
-- A request bar in every tab of both UIs: tool, target, the tab's own options and Start/Stop, with a status
-  line under it.
-- History and saved targets in a side panel; a run opens again with a click or `enter`.
-- Settings, theme, history and saved targets are kept between runs.
-- Desktop UI: one workspace of tabs for every tool, settings as a dialog, a status bar, the window saved as
-  PNG, a value axis on the charts.
-
-### Changed
-
-- Desktop UI: the tool pages and their separate tab strips are gone; the sidebar holds saved targets and
-  recent runs. A lost probe is a break in the chart line.
-- The desktop extra needs `pyardor>=0.0.41`.
-
-### Fixed
-
-- Desktop UI: tables flickered on every update.
-
-## [0.3.0] - 2026-12-22
+## [0.2.3] - 2026-12-22
 
 ### Added
 
 - Session tabs in both UIs: open several pings, traceroutes and MTRs and run them side by side; in the desktop
   UI the tabs can be dragged into split panes.
+- A request bar in every tab: tool, target, the tab's own options and Start/Stop, with a status line under it.
+- History and saved targets in a side panel; a run opens again with a click or `enter`.
+- Settings, theme, history and saved targets are kept between runs.
 - A menu bar at the top of both UIs, and a Quit command (`ctrl+q`).
 - MTR: hostname column (reverse DNS), a summary (hops, destination reached, worst loss, end-to-end average) and
   a chart.
 - Export: the terminal report (`ctrl+s`) also writes a `.csv`; the desktop UI exports results as CSV and saves
-  a chart as PNG.
+  a chart or the window as PNG.
+- Desktop UI: one workspace of tabs for every tool, settings as a dialog, a status bar, a value axis on the
+  charts.
 - Standalone builds attached to each release: AppImage and `.tar.gz` for Linux, `.msi` and `.zip` for Windows.
 
 ### Changed
 
 - Ping takes one or more hosts and shows per-host metrics and one chart line per host; the Multi-ping tab is
-  gone. The desktop UI probes the hosts concurrently.
-- The desktop extra needs `pyardor>=0.0.40`.
+  gone. The desktop UI probes the hosts concurrently. A lost probe is a break in the chart line.
+- Desktop UI: the sidebar holds saved targets and recent runs.
+- The desktop extra needs `pyardor>=0.0.41`.
 
 ### Fixed
 
-- Terminal UI: the table flickered while a tool ran.
+- Tables flickered on every update in both UIs.
 
 ## [0.2.2] - 2026-12-21
 
