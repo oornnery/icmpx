@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.5] - 2026-12-22
+
+### Changed
+
+- A new tab (`+`, New tab, `n`) is always a Ping tab; the tool is picked in the tab.
+- Desktop UI: every split pane has its own `+`, which opens the tab in that pane, and a running tab shows a spinner.
+- Desktop UI: the results of all 50 recent runs are kept, in `data.json` beside `prefs.json`; older results no longer
+  give way to newer ones. The history saved by earlier versions is moved there.
+- The desktop extra needs `pyardor>=0.0.43`.
+
+### Fixed
+
+- Linux builds: the desktop UI printed a page of `Fontconfig warning` lines at start; the builds use the system's
+  fontconfig.
+
 ## [0.2.4] - 2026-12-22
 
 ### Added

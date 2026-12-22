@@ -14,7 +14,7 @@ import pytest
 
 pytest.importorskip("ardor")
 
-from ardor import Look
+from ardor import Look, split
 from ardor.testing import Tester
 
 from icmpx import Hop, Reply, Stats, gui
@@ -432,7 +432,7 @@ def test_shortcuts_jump_to_sessions_and_run_the_current_one(tester: Tester[gui.I
     tester.settle()  # the job's last answer is in
     assert len(current(tester.state).rows) == len(HOPS)
     tester.press("n")
-    assert current(tester.state).tool == "trace"
+    assert current(tester.state).tool == "ping"  # a new tab is a Ping, whatever tab is open
     tester.press(",")
     assert tester.state.settings
 
@@ -534,9 +534,10 @@ def test_a_recent_run_opens_with_its_results_and_does_not_start(tester: Tester[g
         press(tester, f"stop-{sid}")
     tester.settle()  # the job's last answer is in
     ran, probes = current(tester.state), len(FakeClient.used)
-    assert tester.state.prefs.get("recent") == tester.state.recent  # stored
+    assert tester.state.data.get("recent") == tester.state.recent  # stored
+    assert tester.state.prefs.get("recent") is None
     stored = json.loads(json.dumps(tester.state.recent))
-    assert restore(gui.Icmp(), FakePrefs({"recent": stored}), "dark").recent[0][:4] == tester.state.recent[0][:4]
+    assert restored({}, {"recent": stored}).recent[0][:4] == tester.state.recent[0][:4]
 
     tester.click(f"recent-{entry_key(tool, '192.0.2.9')}")  # this tab ran: a new tab
     tester.settle()
@@ -565,7 +566,7 @@ def test_a_run_without_results_and_a_saved_target_fill_a_tab_in(tester: Tester[g
         "recent": [["trace", "192.0.2.9", 1.0, "3 hops"]],
         "saved": [["mtr", "192.0.2.1"]],
     }  # as 0.2.3 stored it
-    tester.session.state = restore(tester.state, FakePrefs(old), "dark")
+    tester.session.state = restored(old, state=tester.state)
     for handler, tool, target in (
         (state.Icmp.reopen, "trace", "192.0.2.9"),
         (state.Icmp.use_saved, "mtr", "192.0.2.1"),
@@ -600,14 +601,16 @@ def test_a_recent_run_needs_room_for_a_tab(tester: Tester[gui.Icmp]) -> None:
     assert tester.toasts[-1].startswith(f"At most {state.MAX_SESSIONS} tabs")
 
 
-def test_old_results_make_room_for_new_ones(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(state, "RESULT_BYTES", 1000)  # one traceroute, not two
+def test_a_run_too_big_to_keep_stays_in_the_list_without_its_results(
+    tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch
+) -> None:
     sid = open_tool(tester, "trace")
-    for target in ("192.0.2.1", "192.0.2.2"):
+    for target, limit in (("192.0.2.1", state.RESULT_BYTES), ("192.0.2.2", 100)):
+        monkeypatch.setattr(state, "RESULT_BYTES", limit)
         tester.type(f"target-{sid}", target)
         tester.click(f"start-{sid}")
         tester.settle()
-    assert [(r[1], r[4] is not None) for r in tester.state.recent] == [("192.0.2.2", True), ("192.0.2.1", False)]
+    assert [(r[1], r[4] is not None) for r in tester.state.recent] == [("192.0.2.2", False), ("192.0.2.1", True)]
 
 
 GOOD_STATS = [2, 1, 1.0, 1.0, 1.0, 1.0, 1.0]
@@ -641,8 +644,9 @@ GOOD = {
     ],
 )
 def test_restore_drops_a_run_with_malformed_results(broken: object) -> None:
-    prefs = FakePrefs({"recent": [["ping", "bad", 1.0, "--", broken], ["ping", "good", 1.0, "--", GOOD]]})
-    assert [r[1] for r in restore(gui.Icmp(), prefs, "dark").recent] == ["good"]
+    runs: dict[str, object] = {"recent": [["ping", "bad", 1.0, "--", broken], ["ping", "good", 1.0, "--", GOOD]]}
+    for s in (restored({}, runs), restored(runs)):  # from the data, and from the prefs of 0.2.4
+        assert [r[1] for r in s.recent] == ["good"]
 
 
 def test_a_run_replaces_every_older_entry_of_its_target(tester: Tester[gui.Icmp]) -> None:
@@ -699,16 +703,21 @@ class FakePrefs:
         self.values[key] = value
 
 
+def restored(
+    prefs: dict[str, object], data: dict[str, object] | None = None, *, state: gui.Icmp | None = None
+) -> gui.Icmp:
+    return restore(state or gui.Icmp(), FakePrefs(prefs), FakePrefs(data or {}), "dark")
+
+
 def test_restore_keeps_what_is_valid_and_drops_the_rest() -> None:
-    prefs = FakePrefs(
+    s = restored(
         {
             "settings": {"timeout": 99, "size": "big", "max_hops": 12, "resolve_names": False, "other": 1},
-            "recent": [["ping", "1.1.1.1", 1.0, "--"], ["telnet", "x", 1, "--"], ["mtr", "x"], "junk"],
             "saved": [["mtr", "9.9.9.9"], [1, 2]],
             "collapsed": "yes",
-        }
+        },
+        {"recent": [["ping", "1.1.1.1", 1.0, "--"], ["telnet", "x", 1, "--"], ["mtr", "x"], "junk"]},
     )
-    s = restore(gui.Icmp(), prefs, "dark")
     assert (s.timeout, s.size, s.max_hops, s.resolve_names) == (state.MAX_TIMEOUT, 0, 12, False)
     assert (s.recent, s.saved, s.collapsed, s.theme) == (
         (("ping", "1.1.1.1", 1.0, "--", None),),
@@ -717,21 +726,20 @@ def test_restore_keeps_what_is_valid_and_drops_the_rest() -> None:
         "dark",
     )
     assert current(s).max_hops == 12  # the open tab starts from the stored settings
-    assert restore(gui.Icmp(), FakePrefs({"recent": {"not": "a list"}}), "?").recent == ()
+    assert restored({"recent": {"not": "a list"}}, {"recent": "text"}).recent == ()
 
 
 def test_restore_drops_numbers_that_are_not_finite_or_runs_from_the_future() -> None:
-    prefs = FakePrefs(
+    s = restored(
+        {"settings": {"size": float("nan"), "timeout": float("inf"), "max_hops": 10**30}},
         {
-            "settings": {"size": float("nan"), "timeout": float("inf"), "max_hops": 10**30},
             "recent": [
                 ["ping", "a", float("nan"), "--"],
                 ["ping", "b", time.time() + 10 * 86400, "--"],
                 ["ping", "c", -1, "--"],
             ],
-        }
+        },
     )
-    s = restore(gui.Icmp(), prefs, "dark")
     assert (s.size, s.timeout, s.max_hops, s.recent) == (0, 1.0, 255, ())
 
 
@@ -766,22 +774,48 @@ def test_a_color_is_applied_and_kept(tester: Tester[gui.Icmp]) -> None:
     assert tester.state.look == Look("dark", "slate", "violet", 0.5)
     assert (tester.state.theme, tester.find("look").props["accent"]) == ("dark", "violet")
     kept = tester.state.prefs.get("look")
-    assert restore(gui.Icmp(), FakePrefs({"look": kept}), "dark").look == Look(
-        base="slate", accent="violet", radius=0.5
-    )
+    assert restored({"look": kept}).look == Look(base="slate", accent="violet", radius=0.5)
 
 
 def test_restore_drops_a_color_that_is_not_offered() -> None:
     broken = {"base": ["slate"], "accent": "neon", "radius": 9, "scale": 110}
-    assert restore(gui.Icmp(), FakePrefs({"look": broken}), "dark").look == Look(scale=110)
-    assert restore(gui.Icmp(), FakePrefs({"look": "violet"}), "dark").look == Look()
+    assert restored({"look": broken}).look == Look(scale=110)
+    assert restored({"look": "violet"}).look == Look()
 
 
-def test_the_plus_beside_the_tabs_opens_a_tab_like_the_current_one(tester: Tester[gui.Icmp]) -> None:
-    open_tool(tester, "mtr")
-    tester.click("add-tab")
-    assert [x.tool for x in tester.state.sessions] == ["ping", "mtr", "mtr"]
-    assert tester.state.current == tester.state.sessions[-1].id
+def test_the_plus_opens_a_ping_tab_in_its_own_pane(tester: Tester[gui.Icmp]) -> None:
+    second = open_tool(tester, "mtr")
+    tester.send("tabs", "new", 0)
+    third = tester.state.current
+    assert [pane.tabs for pane in tester.state.tabs.panes] == [("1", str(second), str(third))]
+    right = split(tester.state.tabs, str(second), "horizontal")
+    tester.session.app.post(gui.Icmp.set_tabs, right)
+    tester.settle()
+    tester.send("tabs", "new", 1)
+    fourth = tester.state.current
+    assert [pane.tabs for pane in tester.state.tabs.panes] == [("1", str(third)), (str(second), str(fourth))]
+    assert [x.tool for x in tester.state.sessions] == ["ping", "mtr", "ping", "ping"]
+
+
+def test_a_running_tab_says_so(tester: Tester[gui.Icmp]) -> None:
+    def busy() -> bool:
+        [tab] = tester.find("tabs").children[0].props["tabs"]
+        return bool(tab.get("running"))
+
+    assert not busy()
+    press(tester, "start-1")
+    assert busy()
+    press(tester, "stop-1")
+    assert not busy()
+
+
+def test_the_remove_button_of_a_saved_target_shows_on_hover(tester: Tester[gui.Icmp]) -> None:
+    tester.send("palette", "item:save-target")
+    row = f"saved-{entry_key('ping', '1.1.1.1 8.8.8.8')}"
+    assert tester.find(row).props["actions_on_hover"]
+    tester.send("palette", "item:sidebar")
+    tester.click(row)  # collapsed: an icon that still fills a tab in
+    assert current(tester.state).target.value == "1.1.1.1 8.8.8.8"
 
 
 def test_save_window_asks_for_a_png(tester: Tester[gui.Icmp], tmp_path: Path) -> None:
@@ -792,12 +826,64 @@ def test_save_window_asks_for_a_png(tester: Tester[gui.Icmp], tmp_path: Path) ->
     assert message["path"] == str(tmp_path / "shot.png")
 
 
-def test_a_new_app_restores_what_the_last_one_left_on_disk(
-    tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """`tester` only for its fake network: the two apps here share a real file, as two runs of `icmpx gui` do."""
-    for name in ("XDG_CONFIG_HOME", "APPDATA", "HOME"):  # where ardor keeps the file on each system
+@pytest.fixture
+def config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    for name in ("XDG_CONFIG_HOME", "APPDATA", "HOME"):  # where ardor keeps its files on each system
         monkeypatch.setenv(name, str(tmp_path))
+    path = gui.build_app(store="icmpx-test").prefs.path
+    assert path is not None
+    assert path.is_relative_to(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.parent
+
+
+def _kept(file: Path) -> dict[str, Any]:
+    return json.loads(file.read_text(encoding="utf-8"))["prefs"]
+
+
+def test_the_history_of_0_2_4_moves_out_of_the_prefs(tester: Tester[gui.Icmp], config: Path) -> None:
+    old = {
+        "saved": [["mtr", "192.0.2.1"]],
+        "settings": {"max_hops": 12},
+        "collapsed": True,
+        "recent": [["ping", "192.0.2.1", 1, "50% loss", GOOD], ["trace", "192.0.2.9", 1, "3 hops"]],
+    }
+    (config / "prefs.json").write_text(json.dumps({"theme": "dark", "prefs": old}), encoding="utf-8")
+    targets = [("ping", "192.0.2.1"), ("trace", "192.0.2.9")]
+
+    first = Tester(gui.build_app(store="icmpx-test"))
+    s = first.state
+    assert (s.saved, s.max_hops, s.collapsed, s.theme) == ((("mtr", "192.0.2.1"),), 12, True, "dark")
+    assert [r[:2] for r in s.recent] == targets
+    first.click(f"recent-{entry_key('ping', '192.0.2.1')}")
+    assert current(first.state).rows == (("192.0.2.1", "192.0.2.1", Stats(2, 1, 1.0, 1.0, 1.0, 1.0, 1.0)),)
+    sid = open_tool(first, "mtr")
+    press(first, f"start-{sid}")
+    wait_for(first, lambda s: bool(current(s).rows))
+    first.close()
+    assert len(_kept(config / "data.json")["recent"]) == 3
+    assert len(_kept(config / "prefs.json")["recent"]) == 2  # the old copy stays until the new file is read back
+
+    second = Tester(gui.build_app(store="icmpx-test"))
+    assert [r[:2] for r in second.state.recent] == [("mtr", "1.1.1.1"), *targets]
+    assert second.state.saved == (("mtr", "192.0.2.1"),)
+    assert _kept(config / "prefs.json")["recent"] == []
+    second.send("palette", "item:clear-recent")
+    second.close()
+    assert gui.build_app(store="icmpx-test").state.recent == ()
+
+
+def test_clearing_the_history_also_clears_the_old_copy(config: Path) -> None:
+    old = {"recent": [["ping", "192.0.2.1", 1, "50% loss", GOOD]]}
+    (config / "prefs.json").write_text(json.dumps({"theme": "dark", "prefs": old}), encoding="utf-8")
+    t = Tester(gui.build_app(store="icmpx-test"))
+    t.send("palette", "item:clear-recent")
+    t.close()
+    assert (_kept(config / "prefs.json")["recent"], _kept(config / "data.json")["recent"]) == ([], [])
+
+
+def test_a_new_app_restores_what_the_last_one_left_on_disk(tester: Tester[gui.Icmp], config: Path) -> None:
+    """`tester` only for its fake network: the two apps here share real files, as two runs of `icmpx gui` do."""
     first = Tester(gui.build_app(store="icmpx-test"))
     first.session.app.post(gui.Icmp.set_look, Look("light", accent="violet"))
     first.session.app.post(gui.Icmp.set_sidebar, True)
@@ -807,7 +893,8 @@ def test_a_new_app_restores_what_the_last_one_left_on_disk(
     wait_for(first, lambda s: bool(current(s).rows))
     first.close()  # the window closes with the run still going
     rows = current(first.state).rows
-    assert list(tmp_path.rglob("prefs.json"))
+    assert "recent" not in _kept(config / "prefs.json")
+    assert [r[:2] for r in _kept(config / "data.json")["recent"]] == [["mtr", "192.0.2.9"]]
 
     second = Tester(gui.build_app(store="icmpx-test"))
     try:

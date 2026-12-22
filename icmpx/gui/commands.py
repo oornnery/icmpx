@@ -33,7 +33,7 @@ NATIVE_CLOSE_KEY = "ctrl+w"
 QUIT_KEY = "ctrl+q"
 KEYS = {str(n): partial(Icmp.jump, index=n - 1) for n in range(1, MAX_SESSIONS + 1)} | {
     TOGGLE_KEY: Icmp.toggle,
-    NEW_KEY: Icmp.open_like_current,
+    NEW_KEY: Icmp.new_tab,
     SETTINGS_KEY: Icmp.show_settings,
     SIDEBAR_KEY: Icmp.toggle_sidebar,
     CLOSE_KEY: Icmp.close,
@@ -53,7 +53,7 @@ SHORTCUTS = {
         ("Enter", "Start, in the target field"),
         (TOGGLE_KEY, "Start or stop the current tab"),
         (f"1 ... {MAX_SESSIONS}", "Go to a tab"),
-        (NEW_KEY, "New tab with the same tool"),
+        (NEW_KEY, "New tab"),
         (CLOSE_KEY, "Close the current tab"),
         (NATIVE_CLOSE_KEY, "Close the current tab (desktop window only)"),
     ],
@@ -108,7 +108,7 @@ def _session_items(s: Icmp) -> tuple[list[Entry], list[Entry]]:
             key="toggle",
         ),
         MenuItem("Clear results", Icmp.clear, icon="eraser", key="clear"),
-        MenuItem(f"New {x.title} tab", Icmp.open_like_current, icon="plus", shortcut=show_key(NEW_KEY), key="again"),
+        MenuItem("New tab", Icmp.new_tab, icon="plus", shortcut=show_key(NEW_KEY), key="again"),
     ]
     return file, tools
 

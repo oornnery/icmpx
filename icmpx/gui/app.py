@@ -33,7 +33,8 @@ from .sidebar import sidebar
 from .state import MAX_SESSIONS, TOOLS, Icmp, restore
 from .tab import tab_view
 
-# ardor keeps prefs.json in icmpx/ under ~/.config, %APPDATA% or ~/Library/Application Support
+# ardor keeps prefs.json and data.json (the recent runs) in icmpx/ under ~/.config, %APPDATA% or
+# ~/Library/Application Support
 STORE = "icmpx"
 # every running ping or MTR holds a pool thread for as long as it runs: room for all tabs, plus a few spare
 JOB_THREADS = MAX_SESSIONS + 4
@@ -43,29 +44,6 @@ CSS = [
     ".ui-ws-doc .ui-empty { border: 0; }",
     ".top-row .ui-theme-toggle { width: 2rem; height: 2rem; }",
     ".top-row .ui-search-button { flex: 0 1 14rem; width: auto; min-width: 0; }",
-    # ardor's tab strip takes no button of its own: New tab floats over it, anchored to the last tab of the first pane
-    # (where new tabs open). The strip keeps the button's width free at its end, so scrolled tabs never go under it.
-    """
-    .tabs { position: relative; --new-tab: 2.25rem; }
-    .tabs .ui-ws-tabbar { anchor-name: --strip; }
-    .tabs .ui-ws-tab:last-child { anchor-name: --last-tab; }
-    .tabs .ui-resizable > :not(:first-child) :is(.ui-ws-tabbar, .ui-ws-tab) { anchor-name: none; }
-    .tabs .ui-ws-tabbar:not(.ui-resizable > :not(:first-child) *) {
-        border-color: transparent;
-        border-right: var(--new-tab) solid transparent;
-        background-image: linear-gradient(var(--border), var(--border));
-        background-origin: border-box;
-        background-position: bottom;
-        background-repeat: no-repeat;
-        background-size: 100% 1px;
-    }
-    .tabs > .new-tab {
-        position: absolute;
-        top: 0.125rem;
-        right: 0.125rem;
-        left: calc(min(anchor(--last-tab right, 0px), anchor(--strip right, 100%) - var(--new-tab)) + 0.125rem);
-    }
-    """,
     # a pane is as narrow as its split makes it, whatever the window: the request bar follows the pane's own width.
     # The tool buttons keep their name for screen readers (aria-label) when only the icon is left.
     """
@@ -105,17 +83,7 @@ def shell(s: Icmp):
         with Row(gap=0, grow=True, align="stretch"):
             yield sidebar(s)
             with Column(gap=0, grow=True):
-                with Column(gap=0, grow=True, cls="tabs"):
-                    yield workspace(s)
-                    yield Button(
-                        icon="plus",
-                        on_click=Icmp.open_like_current,
-                        variant="ghost",
-                        size="sm",
-                        tooltip=f"New tab ({show_key(NEW_KEY)})",
-                        cls="new-tab",
-                        key="add-tab",
-                    )
+                yield workspace(s)
                 yield status_bar(s)
     yield palette(s)
     yield settings_dialog(s)
@@ -154,7 +122,7 @@ def top_row(s: Icmp) -> Row:
 
 def workspace(s: Icmp) -> Workspace:
     tabs = [
-        WorkspaceTab(str(x.id), x.started or x.target.value.strip() or "New", icon=TOOLS[x.tool][1], dirty=x.running)
+        WorkspaceTab(str(x.id), x.started or x.target.value.strip() or "New", icon=TOOLS[x.tool][1], running=x.running)
         for x in s.sessions
     ]
     return Workspace(
@@ -162,7 +130,8 @@ def workspace(s: Icmp) -> Workspace:
         *(lazy(tab_view, x, key=str(x.id)) for x in s.sessions),
         tabs=tabs,
         on_change=Icmp.set_tabs,
-        empty="No tab open. Press N or the + above.",
+        on_new=Icmp.new_tab_in,
+        empty=f"No tab open. Press {show_key(NEW_KEY)} for a new one.",
         variant="flush",
         key="tabs",
         grow=True,
@@ -208,7 +177,7 @@ def build_app(state: Icmp | None = None, store: str | None = None) -> App[Icmp]:
         size=(1200, 800),
         store=store,
     )
-    app.state = restore(state, app.prefs, app.theme).set(socket_mode=jobs.socket_mode(), version=_version())
+    app.state = restore(state, app.prefs, app.data, app.theme).set(socket_mode=jobs.socket_mode(), version=_version())
     return app
 
 
