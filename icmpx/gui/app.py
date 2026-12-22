@@ -1,6 +1,19 @@
 """The frame (sidebar, header with the palette trigger and theme toggle) and the App."""
 
-from ardor import App, Header, NavItem, Outlet, Page, Row, SearchButton, Sidebar, SidebarFooter, Spacer, ThemeToggle
+from ardor import (
+    App,
+    Header,
+    NavItem,
+    Outlet,
+    Page,
+    Row,
+    SearchButton,
+    Sidebar,
+    SidebarFooter,
+    SidebarTrigger,
+    Spacer,
+    ThemeToggle,
+)
 
 from .commands import KEYS, NAV, PALETTE_KEY, palette
 from .pages import mtr_page, multi_page, ping_page, trace_page
@@ -18,12 +31,13 @@ def _nav(s: Icmp, page: str) -> NavItem:
 
 def shell(s: Icmp):
     with Row(gap=0, grow=True, align="stretch"):
-        with Sidebar(title="icmpx", subtitle="ICMP tools", icon="radio-tower"):
+        with Sidebar(title="icmpx", subtitle="ICMP tools", icon="radio-tower", collapsed=s.collapsed):
             for job in JOBS:
                 yield _nav(s, job)
             yield SidebarFooter(_nav(s, "settings"))
         with Page():
             with Header():
+                yield SidebarTrigger(Icmp.collapsed)
                 yield Spacer()
                 yield SearchButton("Commands...", shortcut=PALETTE_KEY)
                 yield ThemeToggle(on_change=Icmp.set_mode, key="theme-toggle")

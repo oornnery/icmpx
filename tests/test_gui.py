@@ -233,3 +233,11 @@ def test_the_theme_setting_changes_the_theme(tester: Tester[gui.Icmp]) -> None:
 def test_the_header_toggle_records_the_theme(tester: Tester[gui.Icmp]) -> None:
     tester.change("theme-toggle", "dark")
     assert (tester.state.theme, tester.session.theme) == ("dark", "dark")
+
+
+def test_the_sidebar_collapses_from_the_palette_and_back(tester: Tester[gui.Icmp]) -> None:
+    assert not tester.state.collapsed
+    tester.send("palette", "item:sidebar")
+    assert tester.state.collapsed
+    tester.send("palette", "item:sidebar")
+    assert not tester.state.collapsed

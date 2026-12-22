@@ -8,7 +8,8 @@ All notable changes to this project will be documented in this file.
 
 - Terminal UI: keyboard shortcuts for every action, a dedicated stop key, a command palette, dialogs for keys,
   settings and themes, live latency charts, look settings, and reports of a run saved as `.txt` and `.svg`.
-- Desktop UI: command palette (`Ctrl+K`), shortcuts, a settings page, and light, dark and system themes.
+- Desktop UI: command palette (`Ctrl+K`), shortcuts, a settings page, light, dark and system themes, and a
+  sidebar that collapses to icons (`Ctrl+B`).
 - Settings in both UIs: probe timeout, payload size, ping interval, traceroute hops and probes, hostname lookup.
 - README: badges, commands through `uvx`, screenshots in dark and light themes, key tables, and an examples
   section with the new `examples/monitor.py`.

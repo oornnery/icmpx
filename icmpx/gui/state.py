@@ -24,6 +24,7 @@ class Icmp(State):
     """Each `*_run` counts the starts of a job: an answer from an earlier start, still in the queue, is dropped."""
 
     palette: bool = False
+    collapsed: bool = False  # the sidebar shows only its icons
     theme: str = "system"
     # settings: each job reads them when it starts; they last for the session (ardor has no persistence)
     timeout: float = 1.0
@@ -86,6 +87,9 @@ class Icmp(State):
         if mode in THEMES:  # the value comes from the page
             self.theme = mode
             set_theme(mode)
+
+    def toggle_sidebar(self) -> None:
+        self.collapsed = not self.collapsed
 
     def toggle_theme(self) -> None:
         self.set_mode("light" if self.theme == "dark" else "dark")

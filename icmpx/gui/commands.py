@@ -20,9 +20,17 @@ NAV = {
 }
 PALETTE_KEY = "ctrl+k"
 TOGGLE_KEY = "s"
-KEYS = {key: partial(Icmp.go, page=page) for page, (_, _, key) in NAV.items()} | {TOGGLE_KEY: Icmp.toggle_current}
+SIDEBAR_KEY = "ctrl+b"
+KEYS = {key: partial(Icmp.go, page=page) for page, (_, _, key) in NAV.items()} | {
+    TOGGLE_KEY: Icmp.toggle_current,
+    SIDEBAR_KEY: Icmp.toggle_sidebar,
+}
 SHORTCUTS = {
-    "Commands": [(PALETTE_KEY, "Open the command palette"), (TOGGLE_KEY, "Start or stop the current tool")],
+    "Commands": [
+        (PALETTE_KEY, "Open the command palette"),
+        (TOGGLE_KEY, "Start or stop the current tool"),
+        (SIDEBAR_KEY, "Collapse or expand the sidebar"),
+    ],
     "Go to": [(key, title) for title, _, key in NAV.values()],
 }
 
@@ -54,6 +62,13 @@ def palette(s: Icmp):
             *(_tool_item(s, job, page) for job in JOBS),
             MenuLabel("Actions"),
             MenuItem("Clear results", Icmp.clear, icon="eraser", disabled=page not in JOBS, key="clear"),
+            MenuItem(
+                "Expand sidebar" if s.collapsed else "Collapse sidebar",
+                Icmp.toggle_sidebar,
+                icon="panel-left",
+                shortcut=SIDEBAR_KEY,
+                key="sidebar",
+            ),
             MenuItem("Light theme" if dark else "Dark theme", Icmp.toggle_theme, icon="sun-moon", key="theme"),
         ],
     )

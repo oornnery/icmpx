@@ -117,12 +117,13 @@ temas, configurações e relatórios. Feita com [tuitela](https://pypi.org/proje
 As mesmas quatro ferramentas com gráfico de latência, paleta de comandos, temas claro, escuro e do
 sistema, e uma página de configurações. Feita com [ardor](https://pypi.org/project/pyardor/).
 
-| Tecla            | Ação                                      |
-| ---------------- | ----------------------------------------- |
-| `Ctrl+K`         | paleta de comandos                        |
-| `1`..`4`         | vai para uma página                       |
-| `s`              | inicia ou para a ferramenta da página     |
-| `,`              | configurações                             |
+| Tecla    | Ação                                  |
+| -------- | ------------------------------------- |
+| `Ctrl+K` | paleta de comandos                    |
+| `Ctrl+B` | recolhe a sidebar para ícones         |
+| `1`..`4` | vai para uma página                   |
+| `s`      | inicia ou para a ferramenta da página |
+| `,`      | configurações                         |
 
 Configurações e tema valem para a sessão nas duas interfaces.
 

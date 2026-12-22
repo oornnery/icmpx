@@ -115,12 +115,13 @@ settings and reports. Built on [tuitela](https://pypi.org/project/tuitela/).
 The same four tools with a latency chart, a command palette, light, dark and system themes, and a
 settings page. Built on [ardor](https://pypi.org/project/pyardor/).
 
-| Key              | Action                              |
-| ---------------- | ----------------------------------- |
-| `Ctrl+K`         | command palette                     |
-| `1`..`4`         | go to a page                        |
-| `s`              | start or stop the tool of the page  |
-| `,`              | settings                            |
+| Key      | Action                             |
+| -------- | ---------------------------------- |
+| `Ctrl+K` | command palette                    |
+| `Ctrl+B` | collapse the sidebar to icons      |
+| `1`..`4` | go to a page                       |
+| `s`      | start or stop the tool of the page |
+| `,`      | settings                           |
 
 Settings and theme last for the session in both UIs.
 
