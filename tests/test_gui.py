@@ -1,17 +1,20 @@
 """The desktop app without a window: ardor's Tester with a fake Client (no network)."""
 
 import csv
+import json
 import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import pytest
 
 pytest.importorskip("ardor")
 
+from ardor import Look
 from ardor.testing import Tester
 
 from icmpx import Hop, Reply, Stats, gui
@@ -193,6 +196,7 @@ def test_ping_keeps_a_capped_history(tester: Tester[gui.Icmp], monkeypatch: pyte
 def test_a_ping_with_no_resolvable_host_fails(tester: Tester[gui.Icmp]) -> None:
     tester.type("target-1", "bad.invalid")
     tester.click("start-1")  # the job fails at once, so waiting for it is fine
+    tester.settle()  # the failure is on screen
     x = current(tester.state)
     assert not x.running
     assert "bad.invalid" in x.error
@@ -202,6 +206,7 @@ def test_a_ping_with_no_resolvable_host_fails(tester: Tester[gui.Icmp]) -> None:
 def test_an_invalid_name_fails_and_gives_start_back(tester: Tester[gui.Icmp]) -> None:
     tester.type("target-1", "x..y")
     tester.click("start-1")
+    tester.settle()  # the failure is on screen
     x = current(tester.state)
     assert (x.running, "x..y" in x.error) == (False, True)
     assert tester.find("start-1")
@@ -490,6 +495,23 @@ def test_the_tool_of_a_tab_changes_while_no_run_is_on_screen(tester: Tester[gui.
     assert current(tester.state).tool == "ping"
 
 
+@pytest.mark.parametrize("tool", ["ping", "trace", "mtr"])
+@pytest.mark.parametrize(
+    "changes", [{"running": True}, {"error": "no route"}, {}], ids=["running", "failed", "stopped"]
+)
+def test_a_started_tab_draws_with_no_rows(tool: str, changes: dict[str, Any]) -> None:
+    x = new_session(1, tool).set(started="192.0.2.1", run=1, began=time.time(), ended=time.time(), **changes)
+    t = Tester(gui.build_app(gui.Icmp(sessions=(x,))))
+    figures = [row.children[1].props["text"] for row in t.find("strip").children[1:]]
+    t.close()
+    expected = {
+        "ping": ["0", "0", "0%", "--", "--", "--"],
+        "trace": ["0"],
+        "mtr": ["0", "not reached", "--", "--"],
+    }
+    assert figures == [*expected[tool], "0:00"]
+
+
 def test_a_quick_target_fills_the_tab_and_starts(tester: Tester[gui.Icmp]) -> None:
     press(tester, "quick-8.8.8.8")
     wait_for(tester, lambda s: _sent(s) >= 1)
@@ -497,26 +519,130 @@ def test_a_quick_target_fills_the_tab_and_starts(tester: Tester[gui.Icmp]) -> No
     assert current(tester.state).target.value == "8.8.8.8"
 
 
-def test_a_finished_run_is_remembered_and_reopens(tester: Tester[gui.Icmp]) -> None:
+def _on_screen(x: Session) -> tuple[object, ...]:
+    return x.tool, x.target.value, x.started, x.rows, x.history, x.addr, x.error, x.timeout, x.max_hops, x.summary
+
+
+@pytest.mark.parametrize("tool", ["ping", "trace", "mtr"])
+def test_a_recent_run_opens_with_its_results_and_does_not_start(tester: Tester[gui.Icmp], tool: str) -> None:
+    sid = open_tool(tester, tool)
+    tester.type(f"target-{sid}", "192.0.2.9")
+    tester.change(f"timeout-{sid}", 2.5)
+    press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: len(current(s).rows) >= (1 if tool == "ping" else len(HOPS)))
+    if tool != "trace":
+        press(tester, f"stop-{sid}")
+    tester.settle()  # the job's last answer is in
+    ran, probes = current(tester.state), len(FakeClient.used)
+    assert tester.state.prefs.get("recent") == tester.state.recent  # stored
+    stored = json.loads(json.dumps(tester.state.recent))
+    assert restore(gui.Icmp(), FakePrefs({"recent": stored}), "dark").recent[0][:4] == tester.state.recent[0][:4]
+
+    tester.click(f"recent-{entry_key(tool, '192.0.2.9')}")  # this tab ran: a new tab
+    tester.settle()
+    x = current(tester.state)
+    assert (len(tester.state.sessions), x.id != sid, x.running) == (3, True, False)
+    assert _on_screen(x) == _on_screen(ran)
+    assert x.elapsed == pytest.approx(ran.elapsed, abs=0.1)
+    assert len(FakeClient.used) == probes
+    assert tester.find(f"table-{x.id}")
+    press(tester, f"start-{x.id}")
+    wait_for(tester, lambda _: len(FakeClient.used) > probes)
+
+
+def test_a_recent_run_opens_in_a_tab_that_has_not_run(tester: Tester[gui.Icmp]) -> None:
     sid = open_tool(tester, "trace")
     tester.click(f"start-{sid}")
-    tester.settle()  # the job's last answer is in
-    tester.click(f"start-{sid}")  # the same target again: one entry
-    tester.settle()  # the job's last answer is in
-    [(tool, target, _, summary)] = tester.state.recent
-    assert (tool, target, summary) == ("trace", "1.1.1.1", f"{len(HOPS)} hops")
-    assert tester.state.prefs.get("recent") == tester.state.recent  # stored
-    tester.click(f"recent-{entry_key('trace', '1.1.1.1')}")  # this tab ran: a new tab, and the run starts
     tester.settle()
-    assert (len(tester.state.sessions), current(tester.state).tool, current(tester.state).run) == (3, "trace", 1)
-    tester.send("palette", "item:new-mtr")
-    tester.click(f"recent-{entry_key('trace', '1.1.1.1')}")  # this one never ran: reused
+    fresh = open_tool(tester, "mtr")
+    tester.send("palette", f"item:recent-{entry_key('trace', '1.1.1.1')}")
+    x = current(tester.state)
+    assert (len(tester.state.sessions), x.id, x.tool, len(x.rows)) == (3, fresh, "trace", len(HOPS))
+
+
+def test_a_run_without_results_and_a_saved_target_fill_a_tab_in(tester: Tester[gui.Icmp]) -> None:
+    old: dict[str, object] = {
+        "recent": [["trace", "192.0.2.9", 1.0, "3 hops"]],
+        "saved": [["mtr", "192.0.2.1"]],
+    }  # as 0.2.3 stored it
+    tester.session.state = restore(tester.state, FakePrefs(old), "dark")
+    for handler, tool, target in (
+        (state.Icmp.reopen, "trace", "192.0.2.9"),
+        (state.Icmp.use_saved, "mtr", "192.0.2.1"),
+    ):
+        tester.session.app.post(handler, [tool, target])
+        tester.settle()
+        x = current(tester.state)
+        assert (x.id, x.tool, x.target.value, x.fresh, x.rows) == (1, tool, target, True, ())
+    assert FakeClient.used == []
+
+
+def test_a_failed_run_opens_with_its_error(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "bad.invalid")
+    tester.click("start-1")
     tester.settle()
-    assert (len(tester.state.sessions), current(tester.state).tool, len(current(tester.state).rows)) == (
-        4,
-        "trace",
-        len(HOPS),
-    )
+    tester.click(f"recent-{entry_key('ping', 'bad.invalid')}")
+    x = current(tester.state)
+    assert (x.id, x.running, "bad.invalid" in x.error) == (2, False, True)
+    assert tester.find("error")
+
+
+def test_a_recent_run_needs_room_for_a_tab(tester: Tester[gui.Icmp]) -> None:
+    sid = open_tool(tester, "trace")
+    tester.click(f"start-{sid}")
+    tester.settle()
+    while len(tester.state.sessions) < state.MAX_SESSIONS:
+        open_tool(tester, "ping")
+    hit(tester, "2")  # the tab that ran
+    before = tester.state.sessions
+    tester.click(f"recent-{entry_key('trace', '1.1.1.1')}")
+    assert tester.state.sessions == before
+    assert tester.toasts[-1].startswith(f"At most {state.MAX_SESSIONS} tabs")
+
+
+def test_old_results_make_room_for_new_ones(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(state, "RESULT_BYTES", 1000)  # one traceroute, not two
+    sid = open_tool(tester, "trace")
+    for target in ("192.0.2.1", "192.0.2.2"):
+        tester.type(f"target-{sid}", target)
+        tester.click(f"start-{sid}")
+        tester.settle()
+    assert [(r[1], r[4] is not None) for r in tester.state.recent] == [("192.0.2.2", True), ("192.0.2.1", False)]
+
+
+GOOD_STATS = [2, 1, 1.0, 1.0, 1.0, 1.0, 1.0]
+OPTIONS = {"interval": 1.0, "timeout": 1.0, "size": 0, "max_hops": 30, "probes": 3, "resolve": True}
+GOOD = {
+    "options": OPTIONS,
+    "rows": [["192.0.2.1", "192.0.2.1", GOOD_STATS]],
+    "history": [[1.0], [None]],
+    "addr": "",
+    "error": "",
+    "elapsed": 2.0,
+}
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "text",
+        {},
+        {**GOOD, "options": None},
+        {**GOOD, "options": OPTIONS | {"timeout": float("nan")}},
+        {**GOOD, "rows": 3},
+        {**GOOD, "rows": [["192.0.2.1", 5, GOOD_STATS]]},
+        {**GOOD, "rows": [["192.0.2.1", None, [1, 2, *GOOD_STATS[2:]]]]},  # more answers than probes
+        {**GOOD, "rows": [["192.0.2.1", None, [10**400, *GOOD_STATS[1:]]]]},
+        {**GOOD, "history": []},
+        {**GOOD, "history": [[1.0, 2.0]]},  # two hosts, one row
+        {**GOOD, "history": [[float("inf")]]},
+        {**GOOD, "elapsed": -1},
+        {k: v for k, v in GOOD.items() if k != "options"},
+    ],
+)
+def test_restore_drops_a_run_with_malformed_results(broken: object) -> None:
+    prefs = FakePrefs({"recent": [["ping", "bad", 1.0, "--", broken], ["ping", "good", 1.0, "--", GOOD]]})
+    assert [r[1] for r in restore(gui.Icmp(), prefs, "dark").recent] == ["good"]
 
 
 def test_a_run_replaces_every_older_entry_of_its_target(tester: Tester[gui.Icmp]) -> None:
@@ -525,7 +651,7 @@ def test_a_run_replaces_every_older_entry_of_its_target(tester: Tester[gui.Icmp]
         tester.type(f"target-{sid}", target)
         tester.click(f"start-{sid}")
         tester.settle()
-    assert [target for _, target, _, _ in tester.state.recent] == ["127.0.0.1", "192.0.2.1"]
+    assert [r[1] for r in tester.state.recent] == ["127.0.0.1", "192.0.2.1"]
 
 
 def test_a_row_acts_on_its_own_entry_when_the_list_moves(tester: Tester[gui.Icmp]) -> None:
@@ -585,7 +711,7 @@ def test_restore_keeps_what_is_valid_and_drops_the_rest() -> None:
     s = restore(gui.Icmp(), prefs, "dark")
     assert (s.timeout, s.size, s.max_hops, s.resolve_names) == (state.MAX_TIMEOUT, 0, 12, False)
     assert (s.recent, s.saved, s.collapsed, s.theme) == (
-        (("ping", "1.1.1.1", 1.0, "--"),),
+        (("ping", "1.1.1.1", 1.0, "--", None),),
         (("mtr", "9.9.9.9"),),
         False,
         "dark",
@@ -615,9 +741,81 @@ def test_a_setting_is_stored_when_it_changes(tester: Tester[gui.Icmp]) -> None:
     assert tester.state.prefs.get("settings")["max_hops"] == 20
 
 
+def test_the_trigger_collapses_the_sidebar_and_back(tester: Tester[gui.Icmp]) -> None:
+    tester.change("sidebar-trigger", True)
+    assert tester.state.collapsed
+    assert tester.state.prefs.get("collapsed") is True
+    tester.change("sidebar-trigger", False)
+    assert not tester.state.collapsed
+
+
+def test_the_commands_button_opens_the_palette(tester: Tester[gui.Icmp]) -> None:
+    assert tester.find("commands").props["shortcut"] == "ctrl+k"
+    tester.click("commands")
+    assert tester.state.palette
+
+
+def test_the_moon_changes_the_theme(tester: Tester[gui.Icmp]) -> None:
+    tester.change("theme-toggle", "dark")
+    assert (tester.state.theme, tester.session.theme, tester.find("look").props["mode"]) == ("dark", "dark", "dark")
+
+
+def test_a_color_is_applied_and_kept(tester: Tester[gui.Icmp]) -> None:
+    picked = {"mode": "dark", "base": "slate", "accent": "violet", "radius": 0.5, "scale": 100, "motion": True}
+    tester.change("look", picked)
+    assert tester.state.look == Look("dark", "slate", "violet", 0.5)
+    assert (tester.state.theme, tester.find("look").props["accent"]) == ("dark", "violet")
+    kept = tester.state.prefs.get("look")
+    assert restore(gui.Icmp(), FakePrefs({"look": kept}), "dark").look == Look(
+        base="slate", accent="violet", radius=0.5
+    )
+
+
+def test_restore_drops_a_color_that_is_not_offered() -> None:
+    broken = {"base": ["slate"], "accent": "neon", "radius": 9, "scale": 110}
+    assert restore(gui.Icmp(), FakePrefs({"look": broken}), "dark").look == Look(scale=110)
+    assert restore(gui.Icmp(), FakePrefs({"look": "violet"}), "dark").look == Look()
+
+
+def test_the_plus_beside_the_tabs_opens_a_tab_like_the_current_one(tester: Tester[gui.Icmp]) -> None:
+    open_tool(tester, "mtr")
+    tester.click("add-tab")
+    assert [x.tool for x in tester.state.sessions] == ["ping", "mtr", "mtr"]
+    assert tester.state.current == tester.state.sessions[-1].id
+
+
 def test_save_window_asks_for_a_png(tester: Tester[gui.Icmp], tmp_path: Path) -> None:
     tester.transport.file_answers.append(str(tmp_path / "shot"))
     tester.send("menubar", "item:0:page")
     wait_for(tester, lambda _: any(m.get("op") == "export_page" for m in tester.transport.messages))
     [message] = [m for m in tester.transport.messages if m.get("op") == "export_page"]
     assert message["path"] == str(tmp_path / "shot.png")
+
+
+def test_a_new_app_restores_what_the_last_one_left_on_disk(
+    tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`tester` only for its fake network: the two apps here share a real file, as two runs of `icmpx gui` do."""
+    for name in ("XDG_CONFIG_HOME", "APPDATA", "HOME"):  # where ardor keeps the file on each system
+        monkeypatch.setenv(name, str(tmp_path))
+    first = Tester(gui.build_app(store="icmpx-test"))
+    first.session.app.post(gui.Icmp.set_look, Look("light", accent="violet"))
+    first.session.app.post(gui.Icmp.set_sidebar, True)
+    first.session.app.post(partial(gui.Icmp.open, tool="mtr", target="192.0.2.9"))
+    first.session.drain()
+    press(first, f"start-{first.state.current}")
+    wait_for(first, lambda s: bool(current(s).rows))
+    first.close()  # the window closes with the run still going
+    rows = current(first.state).rows
+    assert list(tmp_path.rglob("prefs.json"))
+
+    second = Tester(gui.build_app(store="icmpx-test"))
+    try:
+        s = second.state
+        assert (s.theme, s.look.accent, s.collapsed) == ("light", "violet", True)
+        assert [r[:2] for r in s.recent] == [("mtr", "192.0.2.9")]
+        press(second, f"recent-{entry_key('mtr', '192.0.2.9')}")
+        assert current(second.state).rows == rows
+        assert not current(second.state).running
+    finally:
+        second.close()

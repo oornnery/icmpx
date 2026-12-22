@@ -20,7 +20,7 @@ from tuitela.testing import Click, Tester
 from icmpx import Reply
 from icmpx._models import ECHO_REPLY, TIME_EXCEEDED, Stats
 from icmpx.tui import app, jobs, report, settings, store, update, view
-from icmpx.tui.state import MAX_SAVED, MAX_TABS, Entry, Mtr, Opts, Ping, Prefs, State, Trace
+from icmpx.tui.state import MAX_SAVED, MAX_TABS, OPTIONS, Entry, Kept, Mtr, Opts, Ping, Prefs, State, Trace
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -343,6 +343,7 @@ def test_a_tab_is_named_by_its_tool_and_target() -> None:
 
     assert [s.label() for s in tabs] == ["Ping", "Ping 1.1.1.1 +1", "MTR 192.0.2.1", f"Trace {'a' * 17}…"]
     assert tabs[2].label(8) == "MTR 192…"
+    assert tabs[3].label(3) == "Tra"
     t = drive(State(tabs=tabs, next_id=4))
     assert "Ping 1.1.1.1 +1" in t.screen()
 
@@ -355,6 +356,40 @@ def test_the_tabs_stop_at_the_cap_and_say_so() -> None:
 
     assert len(t.model.tabs) == MAX_TABS
     assert any(f"{MAX_TABS} tabs open" in toast for toast in t.toasts)
+
+
+CLOSE = "\N{MULTIPLICATION SIGN}"  # the close mark of a tab
+
+
+def test_the_plus_after_the_last_tab_opens_one_more_until_the_cap() -> None:
+    t = drive(one(Mtr(host=TARGET)))
+
+    t.click("new-tab")  # through the row the tabs take: it must not land on them
+
+    assert [(s.kind, s.started) for s in t.model.tabs] == [("mtr", 0.0), ("mtr", 0.0)]  # the tool of the open tab
+    assert (t.model.tab, t.focus) == (1, ("tabs", 1, "host"))
+    for _ in range(MAX_TABS):
+        t.click("new-tab")
+    assert len(t.model.tabs) == MAX_TABS
+    assert any(f"{MAX_TABS} tabs open" in toast for toast in t.toasts)
+
+
+@pytest.mark.parametrize("look", ["line", "box", "pill"])
+@pytest.mark.parametrize("count", [1, 4, MAX_TABS])
+@pytest.mark.parametrize(("width", "side"), [(130, True), (110, False), (80, False)])
+def test_the_plus_follows_the_last_tab_and_every_close_mark_stays(
+    width: int, side: bool, count: int, look: str
+) -> None:
+    tabs = tuple(Ping(id=i, target=f"192.0.2.{i} 192.0.2.99", started=1.0, ended=2.0) for i in range(count))
+    m = State(tabs=tabs, next_id=count, looks=(("tabs", look),), side=side)
+    t = Tester(app.make(m), (width, 30), cmds=True)
+
+    [row] = [line for line in t.screen().splitlines() if CLOSE in line]
+
+    assert row.count(CLOSE) == count
+    assert row[row.rindex(CLOSE) + 1 :].strip("│▌ ") == "[+]"
+    t.click("new-tab")
+    assert len(t.model.tabs) == min(count + 1, MAX_TABS)
 
 
 def test_closing_the_last_tab_leaves_a_fresh_ping() -> None:
@@ -701,7 +736,9 @@ def test_a_run_that_ends_goes_first_in_the_history_and_into_the_file(
     [first, second] = t.model.history  # the older run of the same target gave way
     assert (first.kind, first.target, first.loss, first.avg) == ("ping", "127.0.0.1", 0.0, 1.5)
     assert second.target == "x"
-    assert store.load(file, State()).history == t.model.history
+    again = store.load(file, State())
+    assert store.dump(again)["history"] == store.dump(t.model)["history"]
+    assert again.history[0].result is not None
 
 
 def test_the_store_keeps_the_defaults_when_the_file_is_missing_or_broken(tmp_path: Path) -> None:
@@ -756,8 +793,8 @@ def test_the_tool_of_a_tab_changes_until_it_runs() -> None:
     assert isinstance(t.model.tool, Ping)  # it ran: its results belong to its tool
 
 
-def test_a_history_entry_runs_in_the_open_tab_until_it_has_run(fake: Callable[..., list[Any]]) -> None:
-    fake(route, limit=3)
+def test_an_entry_without_results_fills_the_open_tab_in_and_starts_nothing(fake: Callable[..., list[Any]]) -> None:
+    clients = fake(route, limit=3)
     entry = Entry(kind="mtr", target="192.0.2.1")
     t = drive(one(Ping(), history=(entry,), side=True))
     assert t.focus == ("tabs", 0, "host")
@@ -767,9 +804,179 @@ def test_a_history_entry_runs_in_the_open_tab_until_it_has_run(fake: Callable[..
     assert t.focus == ("history",)
     t.press("down", "enter")
 
-    assert [(s.kind, s.target) for s in t.model.tabs] == [("mtr", "192.0.2.1")]
-    t.press("ctrl+b", "ctrl+b", "enter")  # the MTR ran: the next run gets a tab of its own
+    assert [(s.kind, s.host.value, s.started) for s in t.model.tabs] == [("mtr", "192.0.2.1", 0.0)]
+    assert not clients
+    assert t.focus == ("tabs", 0, "host")
+    t.press("enter")  # the target is filled in: enter starts it
+    assert t.model.tool.target == "192.0.2.1"
+    t.press("ctrl+b", "ctrl+b", "enter")  # the MTR ran: the entry opens in a tab of its own
     assert [s.kind for s in t.model.tabs] == ["mtr", "mtr"]
+
+
+def _shown(m: State) -> tuple[Any, ...]:
+    """What the open tab shows of its run: the table, the status line, the chart (NaN as None), the options."""
+    s = m.tool
+    lines = s.history if isinstance(s, Ping) else (s.trail,) if isinstance(s, Mtr) else ()
+    chart = [[None if math.isnan(ms) else ms for ms in view.latency(line)] for line in lines]
+    options = [getattr(s.opts, key).value for key in OPTIONS[s.kind]]
+    return view.sheet(s), view._counts(s), view._elapsed(s), s.error, chart, options, s.opts.dns, s.host.value
+
+
+def _lossy_route(target: str, ttl: int, n: int) -> Reply:
+    return Reply(target, n) if n == 2 else route(target, ttl, n)
+
+
+OPTS = Opts(interval=Field("0.2"), timeout=Field("0.5"), size=Field("64"), dns=False)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("session", [Ping(host=Field("192.0.2.1 192.0.2.2"), opts=OPTS), Mtr(host=TARGET, opts=OPTS),
+                                     Trace(host=TARGET, opts=OPTS)])  # fmt: skip
+def test_opening_a_run_shows_its_results_and_starts_nothing(
+    fake: Callable[..., list[Any]], tmp_path: Path, session: Any, restart: bool
+) -> None:
+    clients = fake(_lossy_route, limit=9)
+    file = tmp_path / "tui.json"
+    t = drive(one(session, store=str(file)))
+    t.press("ctrl+r")
+    before, jobs_run = _shown(t.model), len(clients)
+    tabs = 2
+    if restart:
+        t, tabs = Tester(app.make(None, file), (100, 30), cmds=True), 1  # its fresh tab takes the run
+
+    t.press("ctrl+b", "enter")
+
+    assert (len(t.model.tabs), t.model.tab) == (tabs, tabs - 1)
+    assert _shown(t.model) == before
+    assert not t.model.tool.running
+    assert "stopped" in t.screen()
+    assert len(clients) == jobs_run
+    t.press("ctrl+b", "ctrl+b", "enter")  # the same run once more: a tab with fields of its own
+    assert len(t.model.tabs) == tabs + 1
+    t.press("ctrl+r")
+    assert len(clients) > jobs_run  # started again, with the options of that run
+    assert (clients[-1].timeout, clients[-1].sizes[0]) == (0.5, 64)
+
+
+def test_opening_a_run_with_every_tab_taken_says_so() -> None:
+    entry = Entry(kind="ping", target="192.0.2.1", when=1.0)
+    m = State(tabs=tuple(Ping(id=i, started=1.0) for i in range(MAX_TABS)), next_id=MAX_TABS, history=(entry,))
+    t = drive(m)
+
+    t.press("ctrl+b", "enter")
+
+    assert len(t.model.tabs) == MAX_TABS
+    assert any(f"{MAX_TABS} tabs open" in toast for toast in t.toasts)
+
+
+def test_a_failed_run_opens_with_its_error(fake: Callable[..., list[Any]], tmp_path: Path) -> None:
+    fake()
+    file = tmp_path / "tui.json"
+    drive(one(Trace(host=Field(BAD_HOST)), store=str(file))).press("ctrl+r")
+    t = Tester(app.make(None, file), (100, 30), cmds=True)
+
+    t.press("ctrl+b", "enter")
+
+    assert "Name or service not known" in t.screen()
+
+
+def _run_in_file() -> dict[str, Any]:
+    """A ping of one host, as the file keeps it."""
+    stats = [2, 2, 1.0, 1.0, 2.0, 3.0, 5.0]
+    host = {"addr": "192.0.2.1", "name": "", "stats": stats}
+    result = {"duration": 2.0, "error": "", "opts": {"interval": 0.5}, "hosts": [host], "points": [[2.0, 1.0]]}
+    return {"kind": "ping", "target": "192.0.2.1", "when": 5.0, "loss": 0.0, "avg": 1.5, "result": result}
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ((), []),
+        ((), {}),
+        (("duration",), -1),
+        (("duration",), 1e11),
+        (("error",), None),
+        (("hosts",), []),
+        (("hosts",), {"a": 1}),
+        (("hosts", 0), "x"),
+        (("hosts", 0, "addr"), 7),
+        (("hosts", 0, "stats"), [2, 2]),
+        (("hosts", 0, "stats", 0), 1.5),
+        (("hosts", 0, "stats", 1), 3),  # more received than sent
+        (("hosts", 0, "stats", 2), None),
+        (("hosts", 0, "stats", 2), 9.0),  # the last above the worst
+        (("hosts", 0, "stats", 6), float("inf")),
+        (("points",), [[1.0], [1.0]]),
+        (("points", 0), "abc"),
+        (("points", 0, 1), float("nan")),
+        (("points", 0, 1), True),
+        (("points", 0), [1.0] * (store.MAX_POINTS + 1)),
+    ],
+)
+def test_a_malformed_result_is_dropped_and_its_entry_stays(tmp_path: Path, path: tuple[Any, ...], value: Any) -> None:
+    file = tmp_path / "tui.json"
+    good, bad = _run_in_file(), _run_in_file()
+    *parents, last = ("result", *path)
+    functools.reduce(lambda found, key: found[key], parents, bad)[last] = value
+    file.write_text(json.dumps({"history": [bad, good]}), encoding="utf-8")
+
+    history = store.load(file, State()).history
+
+    assert [(e.target, e.avg, e.result is None) for e in history] == [
+        ("192.0.2.1", 1.5, True),
+        ("192.0.2.1", 1.5, False),
+    ]
+
+
+def test_a_list_where_a_name_belongs_does_not_stop_the_file_from_loading(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    rows = [{"kind": ["ping"], "target": "a"}, {"kind": "ping", "target": "b"}]
+    file.write_text(json.dumps({"history": rows, "theme": ["nord"]}), encoding="utf-8")
+
+    m = store.load(file, State())
+
+    assert ([e.target for e in m.history], m.theme) == (["b"], "")
+
+
+def test_a_malformed_route_is_dropped(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    common = {"duration": 1.0, "error": "", "opts": {}}
+    hop = {"name": None, "replies": [["192.0.2.1", 1.0, 0]]}
+    tally = {"addr": "", "name": "", "stats": [1, 0, None, None, None, 0, 0]}
+    results = [
+        ("trace", {"hops": [hop]}),
+        ("trace", {"hops": [hop | {"replies": [["192.0.2.1", 1.0]]}]}),
+        ("trace", {"hops": [hop] * 256}),
+        ("mtr", {"hops": [tally], "end": 1, "points": [None]}),
+        ("mtr", {"hops": [tally], "end": 2, "points": []}),  # the target past the last hop
+    ]
+    rows = [{"kind": kind, "target": "x", "when": 5.0, "result": common | result} for kind, result in results]
+    file.write_text(json.dumps({"history": rows}), encoding="utf-8")
+
+    m = store.load(file, State())
+
+    assert [e.result is not None for e in m.history] == [True, False, False, True, False]
+    for entry in (m.history[0], m.history[3]):
+        assert "stopped" in drive(update.open_entry(m, entry)[0]).screen()  # ty: ignore[not-subscriptable]
+
+
+def test_the_file_keeps_the_last_points_of_a_chart_and_another_instances_results(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    m = store.load(file, State())  # opened before the other instance wrote its run
+    file.write_text(json.dumps({"history": [_run_in_file()]}), encoding="utf-8")
+    line = tuple(Reply("192.0.2.2", n, rtt=float(n)) for n in range(store.MAX_POINTS + 5))
+    s = Ping(target="192.0.2.2", started=9.0, ended=10.0, tallies=(("192.0.2.2", update.Tally()),), history=(line,))
+    m = m.set(history=(Entry(target=s.target, when=9.0, result=Kept(s)),))
+
+    store.save(str(file), store.dump(m))
+
+    mine, theirs = store.load(file, State()).history
+    assert mine.result is not None
+    assert isinstance(mine.result.session, Ping)
+    points = view.latency(mine.result.session.history[0])
+    assert (len(points), points[0], points[-1]) == (store.MAX_POINTS, 5.0, store.MAX_POINTS + 4.0)
+    assert theirs.result is not None
+    assert view.sheet(theirs.result.session)[1][0][:4] == ("192.0.2.1", "192.0.2.1", "0%", "2")
 
 
 def test_a_fresh_tab_offers_targets_and_keys_instead_of_empty_results(fake: Callable[..., list[Any]]) -> None:

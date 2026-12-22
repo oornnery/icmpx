@@ -1,4 +1,5 @@
-"""The sidebar: a new tab, then saved targets and recent runs (click reopens one in a tab), filtered from the top.
+"""The sidebar: a new tab, then saved targets and recent runs, filtered from the top. A click on a saved
+target fills a tab in; on a recent run it shows its results.
 A target is saved from its tab (the ... menu, File, the palette)."""
 
 import time
@@ -29,7 +30,7 @@ def sidebar(s: Icmp):
             with SidebarGroup("Saved"):
                 for tool, target in s.saved:
                     if wanted(target):
-                        item = NavItem(target, icon=TOOLS[tool][1], on_click=Icmp.reopen, value=[tool, target])
+                        item = NavItem(target, icon=TOOLS[tool][1], on_click=Icmp.use_saved, value=[tool, target])
                         unsave = Button(
                             icon="star-off",
                             on_click=Icmp.unsave,
@@ -42,7 +43,7 @@ def sidebar(s: Icmp):
                         yield NavAction(item, unsave, key=f"saved-{entry_key(tool, target)}")
         with SidebarGroup("Recent"):
             shown = [r for r in s.recent if wanted(r[1])][:SHOWN]
-            for tool, target, when, summary in shown:
+            for tool, target, when, summary, _ in shown:
                 if s.collapsed:
                     tip = f"{target}: {summary}"
                     yield NavItem(

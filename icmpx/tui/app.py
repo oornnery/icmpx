@@ -98,7 +98,7 @@ for _i in range(MAX_TABS):
 update.key("ctrl+s", help="save report", when="finished")(save_report)
 update.key("ctrl+l", help="clear", when="ran")(clear)
 update.key(TOOL_KEY, help="change tool", when="fresh")(next_tool)
-update.key(SIDE_KEY, help="history panel")(toggle_side)
+update.key(SIDE_KEY, help="history: enter opens a run")(toggle_side)
 update.key(PIN_KEY, help="pin or unpin the target")(pin)
 update.key(CLEAR_HISTORY_KEY, help="clear history", when=lambda m: bool(m.history))(clear_history)
 update.key(THEME_KEY, help="pick theme")(pick_theme)

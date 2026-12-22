@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+from dataclasses import dataclass
 
 from tuitela import Field, MenuState, Model, SelectState
 
@@ -17,6 +18,7 @@ MAX_HOSTS = 10  # hosts in one Ping tab: each is a thread and a line of the char
 MAX_TABS = 9  # alt+1..9 reach every tab
 SHORT = {"ping": "Ping", "trace": "Trace", "mtr": "MTR"}  # the tool in a tab label
 MAX_LABEL = 24  # characters of a tab label
+MIN_LABEL = 6  # with less room a tab label is the tool alone
 DEFAULT_HOST = "1.1.1.1"
 DEFAULT_HOSTS = "1.1.1.1 8.8.8.8"
 NUMBER = r"[0-9.]"  # what a numeric Field accepts
@@ -124,6 +126,8 @@ class Tool(Model):
 
     def label(self, room: int = MAX_LABEL) -> str:
         """The tool, then its first target and how many more ("Ping 1.1.1.1 +1"), in `room` characters."""
+        if room < MIN_LABEL:
+            return SHORT[self.kind][:room]
         first, *rest = self.target.split() or [""]
         text = f"{SHORT[self.kind]} {first}{f' +{len(rest)}' if rest else ''}".strip()
         return text if len(text) <= room else f"{text[: room - 1]}…"
@@ -189,6 +193,13 @@ def totals(s: Session) -> Totals:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """The tab as a run left it. Not a Model: tuitela would find its fields here and in the open tab at once."""
+
+    session: Session
+
+
 class Entry(Model):
     """A run in the history, or a pinned target (`when` 0)."""
 
@@ -197,6 +208,7 @@ class Entry(Model):
     when: float = 0.0  # epoch seconds it started
     loss: float | None = None  # percent, all hosts together
     avg: float | None = None  # ms: all hosts, or the MTR target
+    result: Kept | None = None  # None: pinned, or from a file without results
 
 
 class State(Model):
