@@ -24,7 +24,8 @@ from .sidebar import sidebar
 from .state import MAX_SESSIONS, TOOLS, Icmp, restore
 from .tab import tab_view
 
-STORE = "icmpx"  # ~/.config/icmpx/prefs.json, %APPDATA%\icmpx\prefs.json
+# ardor keeps prefs.json in icmpx/ under ~/.config, %APPDATA% or ~/Library/Application Support
+STORE = "icmpx"
 # every running ping or MTR holds a pool thread for as long as it runs: room for all tabs, plus a few spare
 JOB_THREADS = MAX_SESSIONS + 4
 # no decorative boxes: a thin menu strip, an empty tab without a dashed frame

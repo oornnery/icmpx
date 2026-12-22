@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- A request bar in every tab of both UIs: tool, target, the tab's own options and Start/Stop, with a status
+  line under it.
+- History and saved targets in a side panel; a run opens again with a click or `enter`.
+- Settings, theme, history and saved targets are kept between runs.
+- Desktop UI: one workspace of tabs for every tool, settings as a dialog, a status bar, the window saved as
+  PNG, a value axis on the charts.
+
+### Changed
+
+- Desktop UI: the tool pages and their separate tab strips are gone; the sidebar holds saved targets and
+  recent runs. A lost probe is a break in the chart line.
+- The desktop extra needs `pyardor>=0.0.41`.
+
+### Fixed
+
+- Desktop UI: tables flickered on every update.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added

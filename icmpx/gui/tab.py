@@ -86,14 +86,14 @@ def tab_view(x: Session):
 
 
 def request_bar(x: Session):
-    """Tool (until the first start), target, options, the one primary button and the secondary actions."""
+    """Tool (while no run is on screen), target, options, the one primary button and the secondary actions."""
     start, stop = partial(Icmp.start, sid=x.id), partial(Icmp.stop, sid=x.id)  # this tab's session
     with Row(gap=2, align="center"):
         yield ToggleGroup(
             x.tool,
             [(tool, title, icon) for tool, (title, icon, _) in TOOLS.items()],
             required=True,
-            disabled=bool(x.run),
+            disabled=not x.fresh,
             on_change=partial(Icmp.set_tool, sid=x.id),
             key=f"tool-{x.id}",
         )

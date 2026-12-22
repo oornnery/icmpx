@@ -19,7 +19,7 @@ from ardor import (
     MenuSub,
 )
 
-from .state import CHARTS, MAX_SESSIONS, THEMES, TOOLS, Icmp
+from .state import CHARTS, MAX_SESSIONS, THEMES, TOOLS, Icmp, entry_key
 
 PROJECT_URL = "https://github.com/oornnery/icmpx"
 
@@ -73,8 +73,14 @@ def _go(s: Icmp) -> list[MenuItem | MenuLabel]:
     """Every open tab, then the latest runs."""
     tabs = [MenuItem(x.label, Icmp.show, value=x.id, icon=TOOLS[x.tool][1], key=f"go-{x.id}") for x in s.sessions]
     recent = [
-        MenuItem(f"{TOOLS[tool][0]} {target}", Icmp.reopen_recent, value=i, icon=TOOLS[tool][1], key=f"recent-{i}")
-        for i, (tool, target, _, _) in enumerate(s.recent[:RECENT_IN_PALETTE])
+        MenuItem(
+            f"{TOOLS[tool][0]} {target}",
+            Icmp.reopen,
+            value=[tool, target],
+            icon=TOOLS[tool][1],
+            key=f"recent-{entry_key(tool, target)}",
+        )
+        for tool, target, _, _ in s.recent[:RECENT_IN_PALETTE]
     ]
     return [MenuLabel("Tabs"), *tabs, *([MenuLabel("Recent"), *recent] if recent else [])]
 

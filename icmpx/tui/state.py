@@ -20,11 +20,20 @@ MAX_LABEL = 24  # characters of a tab label
 DEFAULT_HOST = "1.1.1.1"
 DEFAULT_HOSTS = "1.1.1.1 8.8.8.8"
 NUMBER = r"[0-9.]"  # what a numeric Field accepts
-MIN_TIMEOUT = 0.01  # seconds; a timeout must be above zero
+MIN_TIMEOUT = 0.1  # seconds, as the desktop app
 MAX_TIMEOUT = 10.0  # seconds; a probe blocks Stop for this long
 MAX_PAYLOAD = 65499  # bytes: the largest IPv4 echo payload with a 20-byte IP header
 MAX_HISTORY = 50  # runs kept in the history panel and the saved file
-MAX_SAVED = 20  # pinned targets
+MAX_SAVED = 50  # pinned targets, as the desktop app
+# the look options that fit this app, as tuitela's look accepts them: (key, label, options)
+LOOKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("border", "Panel borders", ("square", "rounded", "double", "heavy", "ascii", "dashed", "dotted")),
+    ("tabs", "Tabs", ("line", "box", "pill")),
+    ("input", "Inputs", ("box", "plain", "underline", "filled")),
+    ("grid", "Table lines", ("header", "none", "lines", "full", "rounded")),
+    ("colors", "Color depth", ("truecolor", "256", "16", "none")),
+)
+KEPT_LOOKS = ("border", "tabs", "input", "grid")  # the color depth follows the terminal, so it is not kept
 WIDE = 120  # columns of the page (the panel left out) from which the chart sits beside the table
 SIDE_MIN = 120  # columns from which the history panel shows unless toggled
 # (option, label, type, lowest, highest): the settings dialog and each tab's options are checked against these
@@ -202,6 +211,7 @@ class State(Model):
     saved: tuple[Entry, ...] = ()
     store: str = ""  # the file history, saved targets, settings and theme are kept in ("": none, as in tests)
     theme: str = ""  # picked with ctrl+t ("": the library's)
+    looks: tuple[tuple[str, str], ...] = ()  # the Look settings kept between runs: (key, value), keys of KEPT_LOOKS
 
     @property
     def side_open(self) -> bool:

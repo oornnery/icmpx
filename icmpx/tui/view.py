@@ -48,7 +48,7 @@ from .state import (
     Trace,
     totals,
 )
-from .update import STARTS, close_tab, pick_tool, run_entry, set_tab, stop
+from .update import STARTS, close_tab, pick_tool, run_entry, set_dns, set_tab, stop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -192,7 +192,13 @@ def _request(s: Session, width: int) -> Iterator[Any]:
         for key in keys
     ]
     if s.kind != "ping":
-        options.append(Panel(Switch(s.opts.dns), title="names", width=len("names") + BOX_CHROME))
+        options.append(
+            Panel(
+                Switch(s.opts.dns, on_change=set_dns, key=f"names-{s.id}"),
+                title="names",
+                width=len("names") + BOX_CHROME,
+            )
+        )
     head = [Panel(tool, title="tool", width=TOOL_WIDTH), target]
     taken = sum(len(LABELS[key]) + BOX_CHROME for key in keys) + (len("names") + BOX_CHROME) * (s.kind != "ping")
     room = width - TOOL_WIDTH - taken - len(options) - START_WIDTH

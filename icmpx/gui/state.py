@@ -2,9 +2,12 @@
 for new tabs and every handler the views call."""
 
 import dataclasses
+import math
 import threading
 import time
+import zlib
 from functools import partial
+from pathlib import Path
 from typing import Any, Literal
 
 from ardor import (
@@ -40,6 +43,7 @@ MAX_HOSTS = 10  # per ping, as in the terminal UI
 MAX_ROUNDS = 60  # ping rounds kept for the chart, per host
 MAX_RECENT = 50  # runs kept in the sidebar and the store
 MAX_SAVED = 50
+DAY_S = 86400
 MAX_TARGET = 1024  # characters of a target kept in the store: ten long host names
 THEMES = ("light", "dark", "system")
 MAX_TIMEOUT = 10.0  # seconds, as in the terminal UI
@@ -96,6 +100,11 @@ class Session(State):
     @property
     def label(self) -> str:
         return f"{self.title} {self.started}" if self.started else f"New {self.title}"
+
+    @property
+    def fresh(self) -> bool:
+        """No run on screen: never started, or stopped and cleared."""
+        return not self.running and not self.began
 
     @property
     def elapsed(self) -> float:
@@ -237,8 +246,8 @@ class Icmp(State):
         self.tabs = layout
 
     def set_tool(self, tool: str, *, sid: int) -> None:
-        """Change a tab's tool until it first runs; the target follows when it is still the old default."""
-        if (x := self.find(sid)) is None or x.run or tool not in TOOLS:
+        """Change a tab's tool while it has no run on screen; the target follows when it is still the old default."""
+        if (x := self.find(sid)) is None or not x.fresh or tool not in TOOLS:
             return
         target = TOOLS[tool][2] if x.target.value == TOOLS[x.tool][2] else x.target.value
         self._put(sid, tool=tool, target=Field(target))
@@ -347,27 +356,26 @@ class Icmp(State):
     # recent runs and saved targets
 
     def _remember(self, s: Session) -> None:
-        """A finished run goes first in the recent list; it replaces the one before when the same target ran."""
+        """A finished run goes first in the recent list and replaces any older run of the same tool and target."""
         entry = (s.tool, s.started[:MAX_TARGET], round(s.began or time.time()), s.summary)
-        rest = self.recent[1:] if self.recent and self.recent[0][:2] == entry[:2] else self.recent
+        rest = tuple(r for r in self.recent if r[:2] != entry[:2])
         self.recent = (entry, *rest)[:MAX_RECENT]
         self._store("recent", self.recent)
 
-    def _reopen(self, tool: str, target: str) -> None:
-        """In the tab on screen when it never ran, else in a new tab."""
+    def reopen(self, entry: Any) -> None:
+        """Run a recent or saved (tool, target) again: in the tab on screen when it has no run, else in a new tab."""
+        if (pick := _entry(entry)) is None:
+            return
+        tool, target = pick
         x = self.session()
-        if x is not None and not x.run:
+        if x is not None and x.fresh:
             self._put(x.id, tool=tool, target=Field(target))
         else:
+            before = self.current
             self.open(tool, target)
-
-    def reopen_recent(self, index: int) -> None:
-        if 0 <= index < len(self.recent):
-            self._reopen(*self.recent[index][:2])
-
-    def reopen_saved(self, index: int) -> None:
-        if 0 <= index < len(self.saved):
-            self._reopen(*self.saved[index])
+            if self.current == before:  # no room for a tab
+                return
+        self.start(self.current)
 
     def _save_target(self, entry: Saved) -> None:
         if entry in self.saved:
@@ -383,9 +391,9 @@ class Icmp(State):
         if (x := self.session() if sid is None else self.find(sid)) is not None and (target := x.target.value.strip()):
             self._save_target((x.tool, target[:MAX_TARGET]))
 
-    def unsave(self, index: int) -> None:
-        if 0 <= index < len(self.saved):
-            self.saved = self.saved[:index] + self.saved[index + 1 :]
+    def unsave(self, entry: Any) -> None:
+        if (pick := _entry(entry)) in self.saved:
+            self.saved = tuple(x for x in self.saved if x != pick)
             self._store("saved", self.saved)
 
     def clear_recent(self) -> None:
@@ -412,6 +420,7 @@ class Icmp(State):
     def write_csv(self, path: str, *, sid: int) -> None:
         if (s := self.find(sid)) is None:
             return
+        path = path if Path(path).suffix else f"{path}.csv"
         try:
             export.write_csv(path, export.table(s))
         except OSError as exc:
@@ -476,12 +485,17 @@ class Icmp(State):
 def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
     """The state with what the store kept; the state's own values where it kept nothing. Anything malformed is
     dropped and a number out of range is brought back into it: a broken file is never fatal."""
+    latest = time.time() + DAY_S  # a run time past this is not real
     stored = prefs.get("settings", {})
     settings = {k: _setting(k, v) for k, v in stored.items() if k in SETTINGS} if isinstance(stored, dict) else {}
     recent = tuple(
         (tool, target, when, summary)
         for tool, target, when, summary in _rows(prefs.get("recent", list(state.recent)), 4)
-        if tool in TOOLS and isinstance(target, str) and _number(when) and isinstance(summary, str)
+        if tool in TOOLS
+        and isinstance(target, str)
+        and _number(when)
+        and 0 <= when <= latest
+        and isinstance(summary, str)
     )[:MAX_RECENT]
     saved = tuple(
         (tool, target)
@@ -497,7 +511,20 @@ def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
 
 
 def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def entry_key(tool: str, target: str) -> str:
+    """A key for a recent or saved row that follows the entry, not its place in the list."""
+    return f"{tool}-{zlib.crc32(target.encode()):08x}"
+
+
+def _entry(value: Any) -> Saved | None:
+    """A (tool, target) sent by a sidebar row or the palette, or None."""
+    if not isinstance(value, list | tuple) or len(value) != 2:
+        return None
+    tool, target = value
+    return (tool, target) if isinstance(tool, str) and tool in TOOLS and isinstance(target, str) else None
 
 
 def _setting(name: str, value: Any) -> Any:

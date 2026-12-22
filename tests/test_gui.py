@@ -17,7 +17,7 @@ from ardor.testing import Tester
 from icmpx import Hop, Reply, Stats, gui
 from icmpx.gui import jobs, state
 from icmpx.gui.commands import KEYS
-from icmpx.gui.state import Session, new_session, restore
+from icmpx.gui.state import Session, entry_key, new_session, restore
 from icmpx.gui.tab import worst_loss
 
 WAIT_S = 5.0
@@ -387,7 +387,7 @@ def test_export_saves_the_results_as_csv(tester: Tester[gui.Icmp], tmp_path: Pat
     tester.send("palette", "item:toggle")
     tester.settle()  # the job's last answer is in
     target = tmp_path / "trace.csv"
-    tester.transport.file_answers.append(str(target))
+    tester.transport.file_answers.append(str(tmp_path / "trace"))  # no extension: .csv is added
     tester.send("palette", "item:export")
     wait_for(tester, lambda _: f"Saved {target}" in tester.toasts)  # the dialog answers from another thread
     rows = list(csv.reader(target.open(encoding="utf-8")))
@@ -475,7 +475,7 @@ def test_the_sidebar_collapses_from_the_palette_and_back(tester: Tester[gui.Icmp
     assert not tester.state.collapsed
 
 
-def test_the_tool_of_a_tab_changes_until_it_runs(tester: Tester[gui.Icmp]) -> None:
+def test_the_tool_of_a_tab_changes_while_no_run_is_on_screen(tester: Tester[gui.Icmp]) -> None:
     tester.change("tool-1", "mtr")
     assert (current(tester.state).tool, current(tester.state).target.value) == ("mtr", "1.1.1.1")  # its default
     tester.type("target-1", "127.0.0.1")
@@ -485,6 +485,9 @@ def test_the_tool_of_a_tab_changes_until_it_runs(tester: Tester[gui.Icmp]) -> No
     tester.settle()  # the job's last answer is in
     tester.change("tool-1", "ping")
     assert current(tester.state).tool == "trace"
+    tester.send("palette", "item:clear")
+    tester.change("tool-1", "ping")  # cleared: free again
+    assert current(tester.state).tool == "ping"
 
 
 def test_a_quick_target_fills_the_tab_and_starts(tester: Tester[gui.Icmp]) -> None:
@@ -503,18 +506,44 @@ def test_a_finished_run_is_remembered_and_reopens(tester: Tester[gui.Icmp]) -> N
     [(tool, target, _, summary)] = tester.state.recent
     assert (tool, target, summary) == ("trace", "1.1.1.1", f"{len(HOPS)} hops")
     assert tester.state.prefs.get("recent") == tester.state.recent  # stored
-    tester.click("recent-0")  # this tab ran: a new tab
-    assert (len(tester.state.sessions), current(tester.state).tool, current(tester.state).run) == (3, "trace", 0)
-    tester.change(f"tool-{tester.state.current}", "mtr")
-    tester.click("recent-0")  # this one never ran: reused
-    assert (len(tester.state.sessions), current(tester.state).tool) == (3, "trace")
+    tester.click(f"recent-{entry_key('trace', '1.1.1.1')}")  # this tab ran: a new tab, and the run starts
+    tester.settle()
+    assert (len(tester.state.sessions), current(tester.state).tool, current(tester.state).run) == (3, "trace", 1)
+    tester.send("palette", "item:new-mtr")
+    tester.click(f"recent-{entry_key('trace', '1.1.1.1')}")  # this one never ran: reused
+    tester.settle()
+    assert (len(tester.state.sessions), current(tester.state).tool, len(current(tester.state).rows)) == (
+        4,
+        "trace",
+        len(HOPS),
+    )
+
+
+def test_a_run_replaces_every_older_entry_of_its_target(tester: Tester[gui.Icmp]) -> None:
+    sid = open_tool(tester, "trace")
+    for target in ("127.0.0.1", "192.0.2.1", "127.0.0.1"):
+        tester.type(f"target-{sid}", target)
+        tester.click(f"start-{sid}")
+        tester.settle()
+    assert [target for _, target, _, _ in tester.state.recent] == ["127.0.0.1", "192.0.2.1"]
+
+
+def test_a_row_acts_on_its_own_entry_when_the_list_moves(tester: Tester[gui.Icmp]) -> None:
+    for target in ("127.0.0.1", "192.0.2.1"):
+        tester.type("target-1", target)
+        tester.send("palette", "item:save-target")
+    stale = tester.find(f"unsave-{entry_key('ping', '127.0.0.1')}")
+    tester.click(f"unsave-{entry_key('ping', '127.0.0.1')}")
+    tester.session.event(stale.id, "click", None, tester.name)  # a second click on the row that went
+    tester.session.drain()
+    assert tester.state.saved == (("ping", "192.0.2.1"),)
 
 
 def test_targets_are_saved_and_removed(tester: Tester[gui.Icmp]) -> None:
     tester.send("palette", "item:save-target")
     tester.send("palette", "item:save-target")  # once only
     assert tester.state.saved == tester.state.prefs.get("saved") == (("ping", "1.1.1.1 8.8.8.8"),)
-    tester.click("unsave-0")
+    tester.click(f"unsave-{entry_key('ping', '1.1.1.1 8.8.8.8')}")
     assert tester.state.saved == ()
 
 
@@ -527,8 +556,8 @@ def test_the_filter_narrows_the_sidebar(tester: Tester[gui.Icmp]) -> None:
         if target == "127.0.0.1":
             tester.send("palette", "item:save-target")
     tester.type("filter", "192")
-    tester.find("recent-0")  # 192.0.2.1, the latest
-    for gone in ("recent-1", "saved-0"):
+    tester.find(f"recent-{entry_key('trace', '192.0.2.1')}")
+    for gone in (f"recent-{entry_key('trace', '127.0.0.1')}", f"saved-{entry_key('trace', '127.0.0.1')}"):
         with pytest.raises(LookupError):
             tester.find(gone)
 
@@ -563,6 +592,21 @@ def test_restore_keeps_what_is_valid_and_drops_the_rest() -> None:
     )
     assert current(s).max_hops == 12  # the open tab starts from the stored settings
     assert restore(gui.Icmp(), FakePrefs({"recent": {"not": "a list"}}), "?").recent == ()
+
+
+def test_restore_drops_numbers_that_are_not_finite_or_runs_from_the_future() -> None:
+    prefs = FakePrefs(
+        {
+            "settings": {"size": float("nan"), "timeout": float("inf"), "max_hops": 10**30},
+            "recent": [
+                ["ping", "a", float("nan"), "--"],
+                ["ping", "b", time.time() + 10 * 86400, "--"],
+                ["ping", "c", -1, "--"],
+            ],
+        }
+    )
+    s = restore(gui.Icmp(), prefs, "dark")
+    assert (s.size, s.timeout, s.max_hops, s.recent) == (0, 1.0, 255, ())
 
 
 def test_a_setting_is_stored_when_it_changes(tester: Tester[gui.Icmp]) -> None:

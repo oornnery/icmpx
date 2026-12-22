@@ -5,10 +5,9 @@ import time
 
 from ardor import Button, Icon, Input, Item, NavAction, NavItem, Sidebar, SidebarFooter, SidebarGroup, Text
 
-from .state import TOOLS, Icmp
+from .state import DAY_S, TOOLS, Icmp, entry_key
 
 SHOWN = 20  # recent runs listed; the palette and the store keep more
-DAY_S = 86400
 
 
 def _when(epoch: float) -> str:
@@ -28,31 +27,31 @@ def sidebar(s: Icmp):
                 yield Input(s.query, placeholder="Filter", icon="search", clearable=True, key="filter")
         if s.saved:
             with SidebarGroup("Saved"):
-                for i, (tool, target) in enumerate(s.saved):
+                for tool, target in s.saved:
                     if wanted(target):
-                        item = NavItem(target, icon=TOOLS[tool][1], on_click=Icmp.reopen_saved, value=i)
+                        item = NavItem(target, icon=TOOLS[tool][1], on_click=Icmp.reopen, value=[tool, target])
                         unsave = Button(
                             icon="star-off",
                             on_click=Icmp.unsave,
-                            value=i,
+                            value=[tool, target],
                             variant="ghost",
                             size="sm",
                             tooltip="Remove",
-                            key=f"unsave-{i}",
+                            key=f"unsave-{entry_key(tool, target)}",
                         )
-                        yield NavAction(item, unsave, key=f"saved-{i}")
+                        yield NavAction(item, unsave, key=f"saved-{entry_key(tool, target)}")
         with SidebarGroup("Recent"):
-            shown = [(i, r) for i, r in enumerate(s.recent) if wanted(r[1])][:SHOWN]
-            for i, (tool, target, when, summary) in shown:
+            shown = [r for r in s.recent if wanted(r[1])][:SHOWN]
+            for tool, target, when, summary in shown:
                 if s.collapsed:
                     tip = f"{target}: {summary}"
                     yield NavItem(
                         target,
                         icon=TOOLS[tool][1],
-                        on_click=Icmp.reopen_recent,
-                        value=i,
+                        on_click=Icmp.reopen,
+                        value=[tool, target],
                         tooltip=tip,
-                        key=f"recent-{i}",
+                        key=f"recent-{entry_key(tool, target)}",
                     )
                 else:
                     yield Item(
@@ -60,10 +59,10 @@ def sidebar(s: Icmp):
                         description=summary,
                         media=Icon(TOOLS[tool][1]),  # a plain icon: icon= draws it in a box
                         size="sm",
-                        on_click=Icmp.reopen_recent,
-                        value=i,
+                        on_click=Icmp.reopen,
+                        value=[tool, target],
                         actions=[Text(_when(when), size="sm", muted=True)],
-                        key=f"recent-{i}",
+                        key=f"recent-{entry_key(tool, target)}",
                     )
             if not shown and not s.collapsed:
                 yield Text("No runs yet" if not s.recent else "Nothing matches", muted=True, size="sm", pad=2)

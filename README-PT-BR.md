@@ -95,53 +95,59 @@ segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS revers
 
 ## Interface de terminal
 
-Ping, Traceroute e MTR em abas: abra quantas quiser de cada e elas rodam lado a lado. O Ping aceita um ou
-mais hosts e desenha uma linha por host. Barra de menus, paleta de comandos, seletor de tema, configurações
-e relatórios de uma execução. Feita com [tuitela](https://pypi.org/project/tuitela/).
+Ping, Traceroute e MTR em abas que rodam lado a lado. Cada aba tem uma barra de requisição (ferramenta,
+alvo, suas opções, Start), uma linha de status, um gráfico e uma tabela. Um painel lateral guarda as
+execuções recentes e os alvos fixados; configurações, tema e histórico ficam guardados entre execuções.
+Feita com [tuitela](https://pypi.org/project/tuitela/).
 
 | Tecla                   | Ação                                                            |
 | ----------------------- | --------------------------------------------------------------- |
-| `enter`                 | inicia, a partir do campo de host                               |
+| `enter`                 | inicia, a partir do campo de alvo                               |
 | `ctrl+r`                | inicia ou para a aba aberta                                     |
 | `esc`                   | para a ferramenta em execução; fecha um diálogo                 |
 | `alt+p` `alt+t` `alt+m` | nova aba de Ping, Traceroute ou MTR                             |
+| `ctrl+o`                | troca a ferramenta de uma aba que ainda não rodou               |
 | `alt+w`                 | fecha a aba                                                     |
 | `alt+1`..`9`            | vai para uma aba                                                |
 | `ctrl+pgdn` `ctrl+pgup` | próxima aba ou aba anterior                                     |
+| `ctrl+b`                | painel de histórico; `enter` roda um item de novo               |
+| `alt+s`                 | fixa ou desafixa o alvo                                         |
+| `alt+h`                 | limpa o histórico                                               |
 | `ctrl+s`                | salva um relatório da última execução (`.txt`, `.csv` e `.svg`) |
-| `ctrl+l`                | limpa a tabela                                                  |
+| `ctrl+l`                | limpa os resultados                                             |
 | `f10`                   | barra de menus                                                  |
 | `ctrl+p`                | paleta de comandos                                              |
 | `ctrl+t`                | seletor de tema                                                 |
 | `f1`                    | teclas                                                          |
-| `?`                     | ajuda (fora de um campo de texto)                               |
-| `f2`                    | configurações (timeout, payload, intervalo, saltos, aparência)  |
+| `f2`                    | configurações: os padrões de uma aba nova e a aparência         |
 | `ctrl+q`, `ctrl+c`      | sai                                                             |
 
 ## Interface desktop
 
-As mesmas três ferramentas, cada página com suas sessões em abas que podem ser arrastadas para painéis lado
-a lado. Cartões de métricas, gráficos de latência, exportação em CSV, gráfico salvo em PNG, barra de menus,
-paleta de comandos e temas claro, escuro e do sistema. Feita com [ardor](https://pypi.org/project/pyardor/).
+Um workspace de abas para as três ferramentas; as abas podem ser arrastadas para painéis lado a lado. Cada
+aba tem uma barra de requisição (ferramenta, alvo, opções, Start), uma linha de status, um gráfico de
+latência e uma tabela. A sidebar lista os alvos salvos e as execuções recentes; um clique abre de novo.
+Exporta em CSV, e o gráfico ou a janela inteira em PNG. Configurações, tema e histórico ficam guardados
+entre execuções. Feita com [ardor](https://pypi.org/project/pyardor/).
 
-| Tecla         | Ação                                 |
-| ------------- | ------------------------------------ |
-| `Ctrl+K`      | paleta de comandos                   |
-| `n`           | nova sessão da ferramenta atual      |
-| `s`           | inicia ou para a sessão atual        |
-| `1`..`9`      | vai para uma aba da ferramenta atual |
-| `w`, `Ctrl+W` | fecha a aba atual                    |
-| `Ctrl+B`      | recolhe a sidebar para ícones        |
-| `,`           | configurações                        |
-| `Ctrl+Q`      | sai                                  |
+| Tecla         | Ação                          |
+| ------------- | ----------------------------- |
+| `Ctrl+K`      | paleta de comandos            |
+| `n`           | nova aba                      |
+| `s`           | inicia ou para a aba atual    |
+| `1`..`9`      | vai para uma aba              |
+| `w`, `Ctrl+W` | fecha a aba atual             |
+| `Ctrl+B`      | recolhe a sidebar para ícones |
+| `,`           | configurações                 |
+| `Ctrl+Q`      | sai                           |
 
 ## Capturas de tela
 
 O escuro é o visual padrão das duas interfaces; todas as capturas vêm de pings reais para `1.1.1.1`.
 
-| Desktop, tema claro                                                                                          | Desktop, configurações                                                                                             |
-| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| ![Interface desktop no tema claro](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-light.png) | ![Página de configurações do desktop](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-settings.png) |
+| Desktop, tema claro                                                                                          | Desktop, configurações                                                                                              |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| ![Interface desktop no tema claro](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-light.png) | ![Diálogo de configurações do desktop](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui-settings.png) |
 
 | Terminal, `catppuccin-latte` (claro)                                                                             | Terminal, `gruvbox`                                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |

@@ -9,13 +9,14 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from tuitela import fx, remove_at, set_at
+from tuitela import fx, look, remove_at, set_at
 
 from icmpx._models import TIME_EXCEEDED
 
 from . import store
 from .jobs import Round, mtr_job, own_thread, ping_job, trace_job
 from .state import (
+    KEPT_LOOKS,
     MAX_HISTORY,
     MAX_HOSTS,
     MAX_ROWS,
@@ -198,10 +199,11 @@ def clear(m: State) -> Result:
 
 def applied(m: State, prefs: Prefs | None = None) -> Result:
     """The settings dialog closed: Save gives the new Prefs (new tabs start from them), esc or Cancel gives None.
-    The open tabs keep the options typed in them."""
-    if prefs is None:
+    The open tabs keep the options typed in them. The Look applies as it changes, so it is kept either way."""
+    looks = tuple((key, str(getattr(look, key))) for key in KEPT_LOOKS)
+    if prefs is None and looks == m.looks:
         return m
-    m = m.set(prefs=prefs)
+    m = m.set(prefs=prefs or m.prefs, looks=looks)
     return m, persist(m)
 
 
@@ -221,7 +223,7 @@ def _switch(m: State, kind: str) -> State:
     """The open tab as a fresh `kind`, keeping its id, options and host (the first one, for a route)."""
     s = m.tool
     text = s.host.value if kind == "ping" else (s.host.value.replace(",", " ").split() or [""])[0]
-    new = NEW[kind](id=s.id, opts=s.opts)
+    new = NEW[kind](id=s.id, opts=s.opts, run=s.run)  # `run` only grows: late answers of an old run stay out
     return m.set(tabs=set_at(m.tabs, m.tab, new.set(host=new.host.set_text(text) if text else new.host)))
 
 
@@ -255,9 +257,23 @@ def pin(m: State) -> Result:
     kept = tuple(e for e in m.saved if (e.kind, e.target) != key)
     if len(kept) < len(m.saved):
         m, text = m.set(saved=kept), f"{key[1]} unpinned"
+    elif len(m.saved) >= MAX_SAVED:
+        return m, fx.toast(f"{MAX_SAVED} targets pinned: unpin one first", "warning")
     else:
-        m, text = m.set(saved=(Entry(kind=s.kind, target=key[1]), *kept)[:MAX_SAVED]), f"{key[1]} pinned"
+        m, text = m.set(saved=(Entry(kind=s.kind, target=key[1]), *kept)), f"{key[1]} pinned"
     return m, [fx.toast(text), *persist(m)]
+
+
+def clear_history(m: State) -> Result:
+    """Forget the recent runs; the pinned targets stay."""
+    m = m.set(history=())
+    return m, [fx.toast("History cleared"), *persist(m)]
+
+
+def set_dns(m: State, on: bool) -> State:
+    """The names switch of the open tab."""
+    s = m.tool
+    return _put(m, s.id, opts=s.opts.set(dns=on))
 
 
 def run_entry(m: State, entry: Entry) -> Result:

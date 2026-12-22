@@ -12,6 +12,7 @@ from .settings import open_settings
 from .state import MAX_TABS, TOOLS, State, opts
 from .update import (
     clear,
+    clear_history,
     close_tab,
     has_tab,
     new_tab,
@@ -36,6 +37,7 @@ HELP_KEY = "?"  # the library's help; text inside a field, so f1 opens the keys 
 SIDE_KEY = "ctrl+b"
 TOOL_KEY = "ctrl+o"
 PIN_KEY = "alt+s"
+CLEAR_HISTORY_KEY = "alt+h"
 QUIT_KEYS = ("ctrl+q", "q", "ctrl+c")  # q only when no field has the focus: it is text there
 MENU_KEY = "f10"
 CLOSE_KEY = "alt+w"  # ctrl+w deletes a word in a field
@@ -54,8 +56,8 @@ MENUS = (
         None,
         ("Quit", QUIT_KEYS[0]),
     )),
-    ("View", (("History", SIDE_KEY), ("Next tab", "ctrl+pgdn"), ("Previous tab", "ctrl+pgup"), None,
-              ("Theme", THEME_KEY), ("Settings", "f2"), ("Keys", "f1"))),
+    ("View", (("History", SIDE_KEY), ("Clear history", CLEAR_HISTORY_KEY), None, ("Next tab", "ctrl+pgdn"),
+              ("Previous tab", "ctrl+pgup"), None, ("Theme", THEME_KEY), ("Settings", "f2"), ("Keys", "f1"))),
     ("Tools", (("Start / stop", "ctrl+r"), ("Change tool", TOOL_KEY), ("Pin target", PIN_KEY), ("Clear", "ctrl+l"))),
 )  # fmt: skip
 
@@ -98,6 +100,7 @@ update.key("ctrl+l", help="clear", when="ran")(clear)
 update.key(TOOL_KEY, help="change tool", when="fresh")(next_tool)
 update.key(SIDE_KEY, help="history panel")(toggle_side)
 update.key(PIN_KEY, help="pin or unpin the target")(pin)
+update.key(CLEAR_HISTORY_KEY, help="clear history", when=lambda m: bool(m.history))(clear_history)
 update.key(THEME_KEY, help="pick theme")(pick_theme)
 update.on(Resize)(lambda m, msg: resized(m, msg.width))
 update.key("f1", help="keys")(open_keys)
@@ -144,7 +147,9 @@ def make(model: State | None = None, file: Path | None = None) -> App:
         model = model.set(tabs=(model.tabs[0].set(opts=opts(model.prefs)), *model.tabs[1:]))
     if model.menu is None:
         model = model.set(menu=MenuState(items=MENUS, horizontal=True))
-    init = [fx.look(input="box", theme=model.theme or None), fx.focus("tabs.0.host")]
+    looks = {"input": "box"} | dict(model.looks)  # boxed fields unless the user picked another look
+    # the values were checked against the options tuitela accepts when the file was read (`store._looks`)
+    init = [fx.look(theme=model.theme or None, **looks), fx.focus("tabs.0.host")]  # ty: ignore[invalid-argument-type]
     return App(model, update, screen, keys=keys, init=init)
 
 

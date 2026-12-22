@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import csv
 import functools
+import json
 import math
 import socket
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -18,7 +20,7 @@ from tuitela.testing import Click, Tester
 from icmpx import Reply
 from icmpx._models import ECHO_REPLY, TIME_EXCEEDED, Stats
 from icmpx.tui import app, jobs, report, settings, store, update, view
-from icmpx.tui.state import MAX_TABS, Entry, Mtr, Opts, Ping, Prefs, State, Trace
+from icmpx.tui.state import MAX_SAVED, MAX_TABS, Entry, Mtr, Opts, Ping, Prefs, State, Trace
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -471,7 +473,7 @@ def test_an_out_of_range_setting_is_refused() -> None:
     _edit(t, "0")
     t.click("save")
 
-    assert "timeout (s): between 0.01 and 10" in t.screen()
+    assert "timeout (s): between 0.1 and 10" in t.screen()
     assert t.dialog is not None
     assert t.model.prefs == Prefs()
 
@@ -795,3 +797,120 @@ def test_the_layout_follows_the_width(width: int, side: bool, beside: bool) -> N
     lines = t.screen().splitlines()
     row = next(i for i, line in enumerate(lines) if "stdev" in line)
     assert ("rtt ms" in lines[row - 1]) is beside  # the chart's panel starts on the table's panel row
+
+
+def test_the_names_switch_of_a_tab_turns_hop_names_off(fake: Callable[..., list[Any]]) -> None:
+    fake(route, limit=3)
+    t = drive(one(Mtr(host=TARGET)))
+
+    t.click("names-0")
+    t.press("ctrl+r")
+
+    assert not t.model.tool.opts.dns
+    assert [h.name for h in t.model.tool.hops] == ["", "", ""]
+
+
+def test_an_unknown_theme_or_look_in_the_file_is_dropped(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    file.write_text('{"theme": "no-such-theme", "looks": {"border": "rounded", "grid": "zigzag", "colors": "16"}}',
+                    encoding="utf-8")  # fmt: skip
+
+    t = Tester(app.make(None, file), (100, 30), cmds=True)  # starts: an unknown theme name used to crash it
+
+    assert (t.model.theme, t.model.looks) == ("", (("border", "rounded"),))
+
+
+def test_numbers_out_of_range_in_the_file_are_dropped(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    item = '{"kind": "ping", "target": "%s", "when": %s, "loss": %s, "avg": %s}'
+    rows = [item % ("a", "NaN", "1" + "0" * 400, "Infinity"), item % ("b", "9e15", "150", "-1"), item % ("c", 5, 2, 3)]
+    file.write_text(f'{{"history": [{", ".join(rows)}]}}', encoding="utf-8")
+
+    m = store.load(file, State())
+
+    assert [(e.target, e.when, e.loss, e.avg) for e in m.history] == [
+        ("a", 0.0, None, None), ("b", 0.0, None, None), ("c", 5.0, 2.0, 3.0)
+    ]  # fmt: skip
+    assert view.entry_line(m.history[0]).startswith("Ping  a")
+
+
+def test_writes_from_many_threads_never_overlap(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    m = store.load(file, State()).set(history=tuple(Entry(target=f"h{i}", when=float(i)) for i in range(50)))
+    data = store.dump(m)
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda _: store.save(str(file), data), range(200)))  # each would raise on a shared temp file
+
+    assert len(store.load(file, State()).history) == 50
+    assert [p.name for p in tmp_path.iterdir()] == ["tui.json"]
+
+
+def test_two_instances_keep_each_others_pins_and_removals(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    a = store.load(file, State(tabs=(Ping(host=Field("192.0.2.1")),)))
+    other = {"saved": [{"kind": "ping", "target": "192.0.2.2"}], "history": [{"kind": "mtr", "target": "x"}]}
+    file.write_text(json.dumps(other), encoding="utf-8")  # another instance wrote meanwhile
+
+    a, _ = update.pin(a)  # ty: ignore[not-iterable]
+    store.save(str(file), store.dump(a))
+    on_disk = json.loads(file.read_text(encoding="utf-8"))
+    assert [e["target"] for e in on_disk["saved"]] == ["192.0.2.1", "192.0.2.2"]
+    assert [e["target"] for e in on_disk["history"]] == ["x"]
+
+    a, _ = update.pin(a)  # ty: ignore[not-iterable]  # unpinned here: it must not come back from the file
+    store.save(str(file), store.dump(a))
+
+    assert [e["target"] for e in json.loads(file.read_text(encoding="utf-8"))["saved"]] == ["192.0.2.2"]
+
+
+def test_a_pin_past_the_cap_is_refused() -> None:
+    saved = tuple(Entry(target=f"192.0.2.{i}") for i in range(MAX_SAVED))
+    t = drive(one(Ping(host=Field("198.51.100.1")), saved=saved))
+
+    t.press("alt+s")
+
+    assert t.model.saved == saved
+    assert any("unpin one first" in toast for toast in t.toasts)
+
+
+def test_changing_the_tool_keeps_the_run_count() -> None:
+    t = drive(one(Ping(run=4)))
+
+    t.press("ctrl+o")
+
+    assert (t.model.tool.kind, t.model.tool.run) == ("trace", 4)
+
+
+def test_clear_history_keeps_the_pins(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    m = State(store=str(file), history=(Entry(target="a", when=1.0),), saved=(Entry(target="b"),))
+    t = drive(m)
+
+    t.press("alt+h")
+
+    assert (t.model.history, [e.target for e in t.model.saved]) == ((), ["b"])
+    assert store.load(file, State()).history == ()
+
+
+def test_the_look_is_kept_when_the_settings_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(update, "look", SimpleNamespace(border="rounded", tabs="pill", input="plain", grid="none"))
+
+    m, _ = update.applied(State())  # ty: ignore[not-iterable]  # Cancel: the look still applied as it changed
+
+    assert dict(m.looks) == {"border": "rounded", "tabs": "pill", "input": "plain", "grid": "none"}
+    assert store.dump(m)["looks"]["input"] == "plain"
+
+
+@pytest.mark.parametrize(
+    ("platform", "xdg", "expected"),
+    [("linux", "relative/dir", ".config/icmpx"), ("linux", "", ".config/icmpx"),
+     ("darwin", "/x", "Library/Application Support/icmpx")],
+)  # fmt: skip
+def test_the_store_file_lives_in_the_platforms_config_dir(
+    monkeypatch: pytest.MonkeyPatch, platform: str, xdg: str, expected: str
+) -> None:
+    monkeypatch.setattr(store.sys, "platform", platform)
+    monkeypatch.setenv("XDG_CONFIG_HOME", xdg)
+
+    assert store.path() == store.Path.home() / expected / "tui.json"

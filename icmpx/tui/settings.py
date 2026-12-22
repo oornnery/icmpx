@@ -6,17 +6,9 @@ from typing import Any
 
 from tuitela import Button, Field, Input, Modal, Model, Row, Setting, Spacer, Switch, Text, fx, look
 
-from .state import LIMITS, NUMBER, Prefs, check
+from .state import LIMITS, LOOKS, NUMBER, Prefs, check
 from .update import applied
 
-# the look options that fit this app, as tuitela's look accepts them
-LOOKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("border", "Panel borders", ("square", "rounded", "double", "heavy", "ascii", "dashed", "dotted")),
-    ("tabs", "Tabs", ("line", "box", "pill")),
-    ("input", "Inputs", ("box", "plain", "underline", "filled")),
-    ("grid", "Table lines", ("header", "none", "lines", "full", "rounded")),
-    ("colors", "Color depth", ("truecolor", "256", "16", "none")),
-)
 DIALOG_WIDTH = 56
 
 
