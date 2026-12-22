@@ -109,7 +109,7 @@ def shell(s: Icmp):
                     yield workspace(s)
                     yield Button(
                         icon="plus",
-                        on_click=Icmp.open_like_current,
+                        on_click=Icmp.new_tab,
                         variant="ghost",
                         size="sm",
                         tooltip=f"New tab ({show_key(NEW_KEY)})",

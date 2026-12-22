@@ -432,7 +432,7 @@ def test_shortcuts_jump_to_sessions_and_run_the_current_one(tester: Tester[gui.I
     tester.settle()  # the job's last answer is in
     assert len(current(tester.state).rows) == len(HOPS)
     tester.press("n")
-    assert current(tester.state).tool == "trace"
+    assert current(tester.state).tool == "ping"  # a new tab is a Ping, whatever tab is open
     tester.press(",")
     assert tester.state.settings
 
@@ -777,10 +777,10 @@ def test_restore_drops_a_color_that_is_not_offered() -> None:
     assert restore(gui.Icmp(), FakePrefs({"look": "violet"}), "dark").look == Look()
 
 
-def test_the_plus_beside_the_tabs_opens_a_tab_like_the_current_one(tester: Tester[gui.Icmp]) -> None:
+def test_the_plus_beside_the_tabs_opens_a_ping_tab(tester: Tester[gui.Icmp]) -> None:
     open_tool(tester, "mtr")
     tester.click("add-tab")
-    assert [x.tool for x in tester.state.sessions] == ["ping", "mtr", "mtr"]
+    assert [x.tool for x in tester.state.sessions] == ["ping", "mtr", "ping"]
     assert tester.state.current == tester.state.sessions[-1].id
 
 

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- A new tab (`+`, New tab, `n`) is always a Ping tab; the tool is picked in the tab.
+
 ## [0.2.4] - 2026-12-22
 
 ### Added

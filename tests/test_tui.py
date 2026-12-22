@@ -366,7 +366,7 @@ def test_the_plus_after_the_last_tab_opens_one_more_until_the_cap() -> None:
 
     t.click("new-tab")  # through the row the tabs take: it must not land on them
 
-    assert [(s.kind, s.started) for s in t.model.tabs] == [("mtr", 0.0), ("mtr", 0.0)]  # the tool of the open tab
+    assert [(s.kind, s.started) for s in t.model.tabs] == [("mtr", 0.0), ("ping", 0.0)]  # Ping, whatever tab is open
     assert (t.model.tab, t.focus) == (1, ("tabs", 1, "host"))
     for _ in range(MAX_TABS):
         t.click("new-tab")

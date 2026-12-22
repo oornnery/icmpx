@@ -23,7 +23,7 @@ def sidebar(s: Icmp):
 
     with Sidebar(title="icmpx", subtitle="ICMP tools", icon="radio-tower", collapsed=s.collapsed):
         with SidebarGroup():
-            yield NavItem("New tab", icon="plus", on_click=Icmp.open_like_current, key="new-tab")
+            yield NavItem("New tab", icon="plus", on_click=Icmp.new_tab, key="new-tab")
             if not s.collapsed:
                 yield Input(s.query, placeholder="Filter", icon="search", clearable=True, key="filter")
         if s.saved:

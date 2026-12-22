@@ -226,9 +226,9 @@ class Icmp(State):
         self.tabs = open_doc(self.tabs, str(sid))
         self.current = sid
 
-    def open_like_current(self) -> None:
-        x = self.session()
-        self.open(x.tool if x is not None else "ping")
+    def new_tab(self) -> None:
+        """A Ping tab: the tool is picked in the tab."""
+        self.open("ping")
 
     def show(self, sid: int) -> None:
         if self.find(sid) is not None:
