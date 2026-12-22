@@ -44,7 +44,7 @@ KEYS = {str(n): partial(Icmp.jump, index=n - 1) for n in range(1, MAX_SESSIONS +
 Entry = MenuItem | MenuSeparator | MenuSub | MenuCheck | MenuRadio
 
 
-def _show(key: str) -> str:
+def show_key(key: str) -> str:
     return key.title()  # "ctrl+w" -> "Ctrl+W"
 
 
@@ -80,7 +80,7 @@ def _go(s: Icmp) -> list[MenuItem | MenuLabel]:
             icon=TOOLS[tool][1],
             key=f"recent-{entry_key(tool, target)}",
         )
-        for tool, target, _, _ in s.recent[:RECENT_IN_PALETTE]
+        for tool, target, *_ in s.recent[:RECENT_IN_PALETTE]
     ]
     return [MenuLabel("Tabs"), *tabs, *([MenuLabel("Recent"), *recent] if recent else [])]
 
@@ -97,18 +97,18 @@ def _session_items(s: Icmp) -> tuple[list[Entry], list[Entry]]:
             file.append(MenuItem("Save chart as PNG", Icmp.save_chart, icon="image-down", key="chart"))
     file += [
         MenuItem("Save target", Icmp.save_current, icon="star", key="save-target"),
-        MenuItem("Close tab", Icmp.close, icon="x", shortcut=_show(CLOSE_KEY), key="close"),
+        MenuItem("Close tab", Icmp.close, icon="x", shortcut=show_key(CLOSE_KEY), key="close"),
     ]
     tools: list[Entry] = [
         MenuItem(
             "Stop" if x.running else "Start",
             Icmp.toggle,
             icon="square" if x.running else "play",
-            shortcut=_show(TOGGLE_KEY),
+            shortcut=show_key(TOGGLE_KEY),
             key="toggle",
         ),
         MenuItem("Clear results", Icmp.clear, icon="eraser", key="clear"),
-        MenuItem(f"New {x.title} tab", Icmp.open_like_current, icon="plus", shortcut=_show(NEW_KEY), key="again"),
+        MenuItem(f"New {x.title} tab", Icmp.open_like_current, icon="plus", shortcut=show_key(NEW_KEY), key="again"),
     ]
     return file, tools
 
@@ -123,9 +123,9 @@ def menus(s: Icmp) -> dict[str, list[Entry]]:
             *([MenuSeparator(), *file] if file else []),
             MenuItem("Save window as PNG", Icmp.save_page, icon="camera", key="page"),
             MenuSeparator(),
-            MenuItem("Settings", Icmp.show_settings, icon="settings", shortcut=_show(SETTINGS_KEY), key="settings"),
+            MenuItem("Settings", Icmp.show_settings, icon="settings", shortcut=show_key(SETTINGS_KEY), key="settings"),
             MenuSeparator(),
-            MenuItem("Quit", Icmp.quit, icon="log-out", shortcut=_show(QUIT_KEY), destructive=True, key="quit"),
+            MenuItem("Quit", Icmp.quit, icon="log-out", shortcut=show_key(QUIT_KEY), destructive=True, key="quit"),
         ],
         "View": [
             MenuRadio(s.theme, [(mode, mode.title()) for mode in THEMES], Icmp.set_mode),

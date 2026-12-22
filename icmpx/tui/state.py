@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+from dataclasses import dataclass
 
 from tuitela import Field, MenuState, Model, SelectState
 
@@ -189,6 +190,13 @@ def totals(s: Session) -> Totals:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Kept:
+    """The tab as a run left it. Not a Model: tuitela would find its fields here and in the open tab at once."""
+
+    session: Session
+
+
 class Entry(Model):
     """A run in the history, or a pinned target (`when` 0)."""
 
@@ -197,6 +205,7 @@ class Entry(Model):
     when: float = 0.0  # epoch seconds it started
     loss: float | None = None  # percent, all hosts together
     avg: float | None = None  # ms: all hosts, or the MTR target
+    result: Kept | None = None  # None: pinned, or from a file without results
 
 
 class State(Model):

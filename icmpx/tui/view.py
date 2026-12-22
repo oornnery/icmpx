@@ -48,7 +48,7 @@ from .state import (
     Trace,
     totals,
 )
-from .update import STARTS, close_tab, pick_tool, run_entry, set_dns, set_tab, stop
+from .update import STARTS, close_tab, open_entry, pick_tool, run_entry, set_dns, set_tab, stop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -295,7 +295,7 @@ KEYS = (
     ("enter", "start"),
     ("ctrl+o", "change tool"),
     ("alt+p/t/m", "new tab"),
-    ("ctrl+b", "history"),
+    ("ctrl+b", "history: enter opens a run"),
     ("ctrl+p", "every command"),
 )
 
@@ -346,7 +346,7 @@ def _side(m: State) -> Panel:
     if m.history:
         items += [ListGroup("Recent"), *m.history]
     empty = "no runs yet (alt+s pins one)"
-    history = List(tuple(items), render=entry_line, on_pick=run_entry, empty=empty, key="history", grow=1)
+    history = List(tuple(items), render=entry_line, on_pick=open_entry, empty=empty, key="history", grow=1)
     return Panel(history, title="history", width=SIDE_WIDTH)
 
 

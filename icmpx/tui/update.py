@@ -5,6 +5,7 @@ A job's answers carry the id of its session and the run they belong to: the tab 
 
 from __future__ import annotations
 
+import copy
 import time
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -25,6 +26,7 @@ from .state import (
     NAMES,
     TOOLS,
     Entry,
+    Kept,
     Mtr,
     Ping,
     Prefs,
@@ -99,8 +101,13 @@ def persist(m: State) -> list[Any]:
     """Write what the store keeps, in the background; nothing when the State has no file (tests)."""
     if not m.store:
         return []
-    job = partial(store.save, m.store, store.dump(m))
-    return [fx.work(job, name="store", on_error=lambda m, error: (m, fx.toast(error, "error", "Not saved")))]
+    return [
+        fx.work(
+            lambda: store.save(m.store, store.dump(m)),
+            name="store",
+            on_error=lambda m, error: (m, fx.toast(error, "error", "Not saved")),
+        )
+    ]
 
 
 def _remember(m: State, s: Session) -> State:
@@ -108,7 +115,8 @@ def _remember(m: State, s: Session) -> State:
     if not s.target:
         return m
     t = totals(s)
-    entry = Entry(kind=s.kind, target=s.target, when=s.started, loss=t.loss if t.sent else None, avg=t.avg)
+    entry = Entry(kind=s.kind, target=s.target, when=s.started, loss=t.loss if t.sent else None, avg=t.avg,
+                  result=Kept(s))  # fmt: skip
     older = (e for e in m.history if (e.kind, e.target) != (s.kind, s.target))
     return m.set(history=(entry, *older)[:MAX_HISTORY])
 
@@ -141,8 +149,7 @@ def failed(m: State, error: str, *, sid: int, run: int) -> Result:
     s = _get(m, sid)
     if s is None or s.run != run:
         return m
-    m, cancels = stop(m, sid=sid)
-    return _put(m, sid, error=error), cancels
+    return stop(_put(m, sid, error=error), sid=sid)  # the error first: the history keeps the tab as it ends
 
 
 # ------------------------------------------------------------ tabs
@@ -276,15 +283,29 @@ def set_dns(m: State, on: bool) -> State:
     return _put(m, s.id, opts=s.opts.set(dns=on))
 
 
-def run_entry(m: State, entry: Entry) -> Result:
-    """Run a target of the history panel or the empty page: in the open tab while it has not run, else a new one."""
+def _fill(m: State, entry: Entry) -> State:
+    """The open tab, which has not run, with the tool, target and results of `entry`."""
+    m = _switch(m, entry.kind)
+    s = m.tool
+    if entry.result is not None:
+        kept = entry.result.session  # `run` grows: late answers of this tab's last run stay out
+        s = kept.set(id=s.id, run=s.run + 1, host=s.host, pick=s.pick, opts=copy.deepcopy(kept.opts))
+    return m.set(tabs=set_at(m.tabs, m.tab, s.set(host=s.host.set_text(entry.target))))
+
+
+def open_entry(m: State, entry: Entry) -> Result:
+    """Show a run of the history as it ended, stopped; a target without results fills the tab in. In the open tab
+    while it has not run, else a new one."""
     if not m.fresh:
         if len(m.tabs) >= MAX_TABS:
             return m, fx.toast(FULL, "warning")
         m = _append(m, entry.kind)
-    m = _switch(m, entry.kind)
-    s = m.tool
-    return start_current(_put(m, s.id, host=s.host.set_text(entry.target)))
+    return set_tab(_fill(m, entry), m.tab)
+
+
+def run_entry(m: State, entry: Entry) -> Result:
+    """Run a target of the empty page, in its tab."""
+    return start_current(_fill(m, entry)) if m.fresh else m
 
 
 # ------------------------------------------------------------ the tools

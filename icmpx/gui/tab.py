@@ -222,8 +222,8 @@ def worst_loss(rows: tuple[MtrRow, ...]) -> tuple[float, int | None]:
 
 
 def _mtr_figures(x: Session):
-    *_, (_, last_addr, _, last) = x.rows
-    reached = last_addr == x.addr
+    last = x.rows[-1] if x.rows else None  # none before the first answer, or when the run failed
+    reached = last is not None and last[1] == x.addr
     loss, worst = worst_loss(x.rows)
     answering = any(addr != "*" for _, addr, _, _ in x.rows)
     yield _pair("Hops", len(x.rows))
@@ -231,7 +231,7 @@ def _mtr_figures(x: Session):
     yield _pair(
         "Worst loss", (f"{loss:.0f}%" + (f" at hop {worst}" if worst is not None else "")) if answering else "--"
     )
-    yield _pair("End-to-end avg", _ms(last.avg if reached else None))
+    yield _pair("End-to-end avg", _ms(last[3].avg if last is not None and reached else None))
 
 
 FIGURES = {"ping": _ping_figures, "trace": _trace_figures, "mtr": _mtr_figures}

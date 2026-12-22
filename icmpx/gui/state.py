@@ -2,6 +2,7 @@
 for new tabs and every handler the views call."""
 
 import dataclasses
+import json
 import math
 import threading
 import time
@@ -12,6 +13,7 @@ from typing import Any, Literal
 
 from ardor import (
     Field,
+    Look,
     State,
     WorkspaceLayout,
     WorkspacePane,
@@ -26,10 +28,11 @@ from ardor import (
     set_theme,
     toast,
 )
+from ardor.theme import ACCENTS, BASES, RADII, SCALES
 
 from icmpx import Stats
 
-from . import export, jobs
+from . import export, history, jobs
 
 # tool: (title, icon, default target)
 TOOLS = {
@@ -43,9 +46,17 @@ MAX_HOSTS = 10  # per ping, as in the terminal UI
 MAX_ROUNDS = 60  # ping rounds kept for the chart, per host
 MAX_RECENT = 50  # runs kept in the sidebar and the store
 MAX_SAVED = 50
+RESULT_BYTES = 128 * 1024  # of kept results, newest first: half of what ardor's store takes in all
 DAY_S = 86400
 MAX_TARGET = 1024  # characters of a target kept in the store: ten long host names
 THEMES = ("light", "dark", "system")
+LOOKS: dict[str, tuple[Any, ...]] = {  # what the Colors panel offers; its mode is `Icmp.theme`
+    "base": tuple(BASES),
+    "accent": ("default", *ACCENTS),
+    "radius": RADII,
+    "scale": SCALES,
+    "motion": (True, False),
+}
 MAX_TIMEOUT = 10.0  # seconds, as in the terminal UI
 MAX_PAYLOAD = 65499  # 65535 - IP header (20) - ICMP header (8): the largest echo payload
 MIN_INTERVAL = 0.2  # seconds between ping rounds, as in the terminal UI
@@ -145,7 +156,7 @@ def _key(sid: int) -> str:
     return f"session-{sid}"
 
 
-Recent = tuple[str, str, float, str]  # tool, target, when it ran, summary
+Recent = tuple[str, str, float, str, dict[str, Any] | None]  # tool, target, when, summary, results (`history.pack`)
 Saved = tuple[str, str]  # tool, target
 
 
@@ -155,6 +166,7 @@ class Icmp(State):
     settings: bool = False  # the settings dialog
     collapsed: bool = False  # the sidebar shows only its icons
     theme: Literal["light", "dark", "system"] = "system"
+    look: Look = Look()  # colors, corners, scale and animations
     # defaults for new tabs
     timeout: float = 1.0
     size: int = 0
@@ -357,25 +369,36 @@ class Icmp(State):
 
     def _remember(self, s: Session) -> None:
         """A finished run goes first in the recent list and replaces any older run of the same tool and target."""
-        entry = (s.tool, s.started[:MAX_TARGET], round(s.began or time.time()), s.summary)
+        result = {"options": {name: getattr(s, name) for name in OPTIONS}, **history.pack(s)}
+        entry = (s.tool, s.started[:MAX_TARGET], round(s.began or time.time()), s.summary, result)
         rest = tuple(r for r in self.recent if r[:2] != entry[:2])
-        self.recent = (entry, *rest)[:MAX_RECENT]
+        self.recent = _fit((entry, *rest)[:MAX_RECENT])
         self._store("recent", self.recent)
 
     def reopen(self, entry: Any) -> None:
-        """Run a recent or saved (tool, target) again: in the tab on screen when it has no run, else in a new tab."""
-        if (pick := _entry(entry)) is None:
+        """Show the results of a recent (tool, target) as they were when it ended; Start runs it again."""
+        if (pick := _entry(entry)) is None or not self._fill(*pick):
             return
-        tool, target = pick
+        run = next((r for r in self.recent if r[:2] == pick), None)
+        x = self.find(self.current)
+        if run is not None and x is not None and (changes := _results(run)) is not None:
+            self._put(x.id, started=pick[1], run=x.run + 1, **changes)
+
+    def use_saved(self, entry: Any) -> None:
+        """Fill a tab in with a saved (tool, target), ready to start."""
+        if (pick := _entry(entry)) is not None:
+            self._fill(*pick)
+
+    def _fill(self, tool: str, target: str) -> bool:
+        """Put them in the tab on screen when it has no run, else in a new tab; False when there is no room for one."""
         x = self.session()
-        if x is not None and x.fresh:
-            self._put(x.id, tool=tool, target=Field(target))
-        else:
-            before = self.current
+        if x is None or not x.fresh:
+            before = self.next_id
             self.open(tool, target)
-            if self.current == before:  # no room for a tab
-                return
-        self.start(self.current)
+            return self.next_id != before
+        self._put(x.id, tool=tool, target=Field(target))
+        self.current = x.id
+        return True
 
     def _save_target(self, entry: Saved) -> None:
         if entry in self.saved:
@@ -455,6 +478,13 @@ class Icmp(State):
             case _:
                 pass
 
+    def set_look(self, look: Look) -> None:
+        """The Colors panel sends the whole look, already checked by ardor."""
+        self.look = look
+        self._store("look", {name: getattr(look, name) for name in LOOKS})
+        if look.mode != self.theme:
+            self.set_mode(look.mode)
+
     def set_setting(self, value: Any, *, name: str) -> None:
         if name in SETTINGS:
             setattr(self, name, value)  # `Number` has clamped it to its range
@@ -466,6 +496,9 @@ class Icmp(State):
     def set_sidebar(self, collapsed: bool) -> None:
         self.collapsed = bool(collapsed)
         self._store("collapsed", self.collapsed)
+
+    def show_palette(self) -> None:
+        self.palette = True
 
     def show_help(self) -> None:
         self.help = True
@@ -489,13 +522,14 @@ def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
     stored = prefs.get("settings", {})
     settings = {k: _setting(k, v) for k, v in stored.items() if k in SETTINGS} if isinstance(stored, dict) else {}
     recent = tuple(
-        (tool, target, when, summary)
-        for tool, target, when, summary in _rows(prefs.get("recent", list(state.recent)), 4)
+        (tool, target, when, summary, *(result or (None,)))
+        for tool, target, when, summary, *result in _rows(prefs.get("recent", list(state.recent)), 4, 5)
         if tool in TOOLS
         and isinstance(target, str)
         and _number(when)
         and 0 <= when <= latest
         and isinstance(summary, str)
+        and (result in ([], [None]) or _results((tool, target, when, summary, *result)) is not None)
     )[:MAX_RECENT]
     saved = tuple(
         (tool, target)
@@ -505,7 +539,8 @@ def restore(state: Icmp, prefs: Any, theme: str) -> Icmp:
     collapsed = prefs.get("collapsed", state.collapsed) is True
     mode = theme if theme in THEMES else state.theme
     changes = {k: v for k, v in settings.items() if v is not None}
-    s = state.set(prefs=prefs, recent=recent, saved=saved, collapsed=collapsed, theme=mode, **changes)
+    look = _look(prefs.get("look"), state.look)
+    s = state.set(prefs=prefs, look=look, recent=recent, saved=saved, collapsed=collapsed, theme=mode, **changes)
     options = {name: getattr(s, setting) for name, setting in OPTIONS.items()}
     return s.set(sessions=tuple(x.set(**options) if not x.run else x for x in s.sessions))
 
@@ -517,6 +552,31 @@ def _number(value: Any) -> bool:
 def entry_key(tool: str, target: str) -> str:
     """A key for a recent or saved row that follows the entry, not its place in the list."""
     return f"{tool}-{zlib.crc32(target.encode()):08x}"
+
+
+def _fit(recent: tuple[Recent, ...]) -> tuple[Recent, ...]:
+    """Every entry, with the results of the newest ones that fit in `RESULT_BYTES`."""
+    kept: list[Recent] = []
+    room = RESULT_BYTES
+    for tool, target, when, summary, result in recent:
+        room -= len(json.dumps(result))
+        kept.append((tool, target, when, summary, result if room >= 0 else None))
+    return tuple(kept)
+
+
+def _results(run: Recent) -> dict[str, Any] | None:
+    """The tab's fields for the kept results of a run, or None when it has none or they are malformed."""
+    tool, _, when, _, stored = run
+    if stored is None or (changes := history.unpack(tool, stored)) is None:
+        return None
+    if not isinstance(kept := stored.get("options"), dict):
+        return None
+    options = {name: _setting(setting, kept.get(name)) for name, setting in OPTIONS.items()}
+    if None in options.values():
+        return None
+    began = when or 1  # 0 would read as "never ran"
+    ended = began + changes.pop("elapsed")
+    return {**changes, **options, "began": began, "ended": ended}
 
 
 def _entry(value: Any) -> Saved | None:
@@ -538,7 +598,15 @@ def _setting(name: str, value: Any) -> Any:
     return kind(min(max(value, low), high))
 
 
-def _rows(value: Any, width: int) -> list[list[Any]]:
-    return (
-        [row for row in value if isinstance(row, list | tuple) and len(row) == width] if isinstance(value, list) else []
-    )
+def _look(stored: Any, default: Look) -> Look:
+    """The stored look, with only the values the panel offers."""
+    if not isinstance(stored, dict):
+        return default
+    kept = {name: next((o for o in options if o == stored.get(name)), None) for name, options in LOOKS.items()}
+    return dataclasses.replace(default, **{name: value for name, value in kept.items() if value is not None})
+
+
+def _rows(value: Any, *widths: int) -> list[list[Any]]:
+    if not isinstance(value, list):
+        return []
+    return [row for row in value if isinstance(row, list | tuple) and len(row) in widths]

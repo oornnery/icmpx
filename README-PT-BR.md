@@ -110,7 +110,7 @@ Feita com [tuitela](https://pypi.org/project/tuitela/).
 | `alt+w`                 | fecha a aba                                                     |
 | `alt+1`..`9`            | vai para uma aba                                                |
 | `ctrl+pgdn` `ctrl+pgup` | próxima aba ou aba anterior                                     |
-| `ctrl+b`                | painel de histórico; `enter` roda um item de novo               |
+| `ctrl+b`                | painel de histórico; `enter` abre os resultados de uma execução |
 | `alt+s`                 | fixa ou desafixa o alvo                                         |
 | `alt+h`                 | limpa o histórico                                               |
 | `ctrl+s`                | salva um relatório da última execução (`.txt`, `.csv` e `.svg`) |
@@ -126,9 +126,9 @@ Feita com [tuitela](https://pypi.org/project/tuitela/).
 
 Um workspace de abas para as três ferramentas; as abas podem ser arrastadas para painéis lado a lado. Cada
 aba tem uma barra de requisição (ferramenta, alvo, opções, Start), uma linha de status, um gráfico de
-latência e uma tabela. A sidebar lista os alvos salvos e as execuções recentes; um clique abre de novo.
-Exporta em CSV, e o gráfico ou a janela inteira em PNG. Configurações, tema e histórico ficam guardados
-entre execuções. Feita com [ardor](https://pypi.org/project/pyardor/).
+latência e uma tabela. A sidebar lista os alvos salvos e as execuções recentes; um clique em uma execução mostra
+os resultados dela de novo. Exporta em CSV, e o gráfico ou a janela inteira em PNG. Configurações, tema, cores
+e histórico ficam guardados entre execuções. Feita com [ardor](https://pypi.org/project/pyardor/).
 
 | Tecla         | Ação                          |
 | ------------- | ----------------------------- |

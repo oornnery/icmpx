@@ -107,7 +107,7 @@ settings, theme and history are kept between runs. Built on [tuitela](https://py
 | `alt+w`                 | close the tab                                             |
 | `alt+1`..`9`            | go to a tab                                               |
 | `ctrl+pgdn` `ctrl+pgup` | next or previous tab                                      |
-| `ctrl+b`                | history panel; `enter` runs an entry again                |
+| `ctrl+b`                | history panel; `enter` opens the results of a run         |
 | `alt+s`                 | pin or unpin the target                                   |
 | `alt+h`                 | clear the history                                         |
 | `ctrl+s`                | save a report of the last run (`.txt`, `.csv` and `.svg`) |
@@ -123,8 +123,8 @@ settings, theme and history are kept between runs. Built on [tuitela](https://py
 
 One workspace of tabs for the three tools; tabs can be dragged into split panes. Each tab has a request bar
 (tool, target, options, Start), a status line, a latency chart and a table. The sidebar lists saved targets
-and recent runs; a click opens one again. Export as CSV, the chart or the whole window as PNG. Settings,
-theme and history are kept between runs. Built on [ardor](https://pypi.org/project/pyardor/).
+and recent runs; a click on a run shows its results again. Export as CSV, the chart or the whole window as
+PNG. Settings, theme, colors and history are kept between runs. Built on [ardor](https://pypi.org/project/pyardor/).
 
 | Key           | Action                        |
 | ------------- | ----------------------------- |

@@ -4,9 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop UI: one row on top with a button that collapses the sidebar, the menus, a Commands button, the light/dark
+  toggle and a Colors panel (base color, accent, corners, scale), kept between runs; a `+` beside the last tab.
+
+### Changed
+
+- Opening a run of the history shows its results (table, chart, status, options) as they were when it ended,
+  instead of running it again; the results are kept between runs. A saved target fills a tab in without starting.
+
 ### Fixed
 
 - A malformed host name (`x..y`) is reported as a host that cannot be resolved, in the CLI and the terminal UI.
+- Terminal UI: a list in place of a tool or theme name in the saved file no longer stops the app from starting.
+- Desktop UI: an MTR tab with no hops yet, or whose run failed, draws its status line instead of an error.
 
 ## [0.2.3] - 2026-12-22
 

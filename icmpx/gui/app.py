@@ -1,24 +1,33 @@
-"""The frame: menu bar on top, the sidebar of saved and recent runs, one workspace of tabs, a quiet status bar."""
+"""The frame: one row on top (sidebar toggle, menus, commands, look), the sidebar of saved and recent runs, one
+workspace of tabs, a quiet status bar."""
 
+from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version
+from typing import cast
 
 from ardor import (
     App,
+    Appearance,
     Button,
     Column,
     Dialog,
+    Popover,
     Row,
+    SearchButton,
     Shortcuts,
+    SidebarTrigger,
     Spacer,
     StatusBar,
     Text,
+    ThemeMode,
+    ThemeToggle,
     Workspace,
     WorkspaceTab,
     lazy,
 )
 
 from . import jobs
-from .commands import KEYS, SHORTCUTS, menu_bar, palette
+from .commands import KEYS, NEW_KEY, PALETTE_KEY, SHORTCUTS, SIDEBAR_KEY, menu_bar, palette, show_key
 from .settings import settings_dialog
 from .sidebar import sidebar
 from .state import MAX_SESSIONS, TOOLS, Icmp, restore
@@ -29,21 +38,88 @@ STORE = "icmpx"
 # every running ping or MTR holds a pool thread for as long as it runs: room for all tabs, plus a few spare
 JOB_THREADS = MAX_SESSIONS + 4
 # no decorative boxes: a thin menu strip, an empty tab without a dashed frame
-CSS = [".ui-menubar { border: 0; box-shadow: none; background: transparent; }", ".ui-ws-doc .ui-empty { border: 0; }"]
+CSS = [
+    ".ui-menubar { border: 0; box-shadow: none; background: transparent; }",
+    ".ui-ws-doc .ui-empty { border: 0; }",
+    ".top-row .ui-theme-toggle { width: 2rem; height: 2rem; }",
+    ".top-row .ui-search-button { flex: 0 1 14rem; width: auto; min-width: 0; }",
+    # ardor's tab strip takes no button of its own: New tab floats over it, anchored to the last tab of the first pane
+    # (where new tabs open). The strip keeps the button's width free at its end, so scrolled tabs never go under it.
+    """
+    .tabs { position: relative; --new-tab: 2.25rem; }
+    .tabs .ui-ws-tabbar { anchor-name: --strip; }
+    .tabs .ui-ws-tab:last-child { anchor-name: --last-tab; }
+    .tabs .ui-resizable > :not(:first-child) :is(.ui-ws-tabbar, .ui-ws-tab) { anchor-name: none; }
+    .tabs .ui-ws-tabbar:not(.ui-resizable > :not(:first-child) *) {
+        border-color: transparent;
+        border-right: var(--new-tab) solid transparent;
+        background-image: linear-gradient(var(--border), var(--border));
+        background-origin: border-box;
+        background-position: bottom;
+        background-repeat: no-repeat;
+        background-size: 100% 1px;
+    }
+    .tabs > .new-tab {
+        position: absolute;
+        top: 0.125rem;
+        right: 0.125rem;
+        left: calc(min(anchor(--last-tab right, 0px), anchor(--strip right, 100%) - var(--new-tab)) + 0.125rem);
+    }
+    """,
+]
 
 
 def shell(s: Icmp):
     with Column(gap=0, grow=True):
-        yield menu_bar(s)
+        yield top_row(s)
         with Row(gap=0, grow=True, align="stretch"):
             yield sidebar(s)
             with Column(gap=0, grow=True):
-                yield workspace(s)
+                with Column(gap=0, grow=True, cls="tabs"):
+                    yield workspace(s)
+                    yield Button(
+                        icon="plus",
+                        on_click=Icmp.open_like_current,
+                        variant="ghost",
+                        size="sm",
+                        tooltip=f"New tab ({show_key(NEW_KEY)})",
+                        cls="new-tab",
+                        key="add-tab",
+                    )
                 yield status_bar(s)
     yield palette(s)
     yield settings_dialog(s)
     with Dialog(open=Icmp.help, title="Keyboard shortcuts", description="Plain keys do nothing while typing."):
         yield Shortcuts(SHORTCUTS)
+
+
+def top_row(s: Icmp) -> Row:
+    return Row(
+        SidebarTrigger(
+            s.collapsed,
+            on_change=Icmp.set_sidebar,
+            label=f"Collapse or expand the sidebar ({show_key(SIDEBAR_KEY)})",
+            key="sidebar-trigger",
+        ),
+        menu_bar(s),
+        Spacer(),
+        SearchButton("Commands...", on_click=Icmp.show_palette, shortcut=PALETTE_KEY, key="commands"),
+        # ardor applies the colors for as long as the panel is in the tree, open or not
+        Popover(
+            Appearance(replace(s.look, mode=s.theme), on_change=Icmp.set_look, key="look"),
+            trigger_icon="palette",
+            variant="ghost",
+            size="sm",
+            align="end",
+            tooltip="Colors",
+            key="colors",
+        ),
+        ThemeToggle(on_change=Icmp.set_mode, key="theme-toggle"),
+        gap=1,
+        align="center",
+        css={"padding": "0.25rem 0.5rem"},
+        cls="top-row",
+    )
 
 
 def workspace(s: Icmp) -> Workspace:
@@ -56,7 +132,7 @@ def workspace(s: Icmp) -> Workspace:
         *(lazy(tab_view, x, key=str(x.id)) for x in s.sessions),
         tabs=tabs,
         on_change=Icmp.set_tabs,
-        empty="No tab open. Press N or New tab in the sidebar.",
+        empty="No tab open. Press N or the + above.",
         variant="flush",
         key="tabs",
         grow=True,
@@ -85,12 +161,17 @@ def _version() -> str:
 def build_app(state: Icmp | None = None, store: str | None = None) -> App[Icmp]:
     """The app; `store` names the folder the user's choices are kept in (None: in memory, as tests want)."""
     state = state or Icmp()
+
+    def started(s: Icmp) -> None:
+        s.theme = cast("ThemeMode", app.theme)  # `--theme` is read after the state is built
+
     app = App(
         state,
         shell,
         title="icmpx",
         theme=state.theme,
         keys=KEYS,
+        on_start=started,
         on_close=Icmp.shutdown,
         css=CSS,
         workers=JOB_THREADS,
