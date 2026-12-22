@@ -133,8 +133,6 @@ themes. Built on [ardor](https://pypi.org/project/pyardor/).
 | `,`           | settings                          |
 | `Ctrl+Q`      | quit                              |
 
-Settings and theme last for the session in both UIs.
-
 ## Screenshots
 
 Dark is the default look of both UIs; every screenshot here comes from real pings to `1.1.1.1`.

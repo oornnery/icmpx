@@ -19,7 +19,6 @@ def _ping(args: argparse.Namespace) -> int:
                 stats = stats.add(reply)
                 print(reply)
                 if stats.sent < args.count:
-                    # shortcut: sleeps the full interval after the answer, not from the send; fine for a CLI
                     time.sleep(args.interval)
         except KeyboardInterrupt:
             pass

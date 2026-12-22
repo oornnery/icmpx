@@ -135,8 +135,6 @@ paleta de comandos e temas claro, escuro e do sistema. Feita com [ardor](https:/
 | `,`           | configurações                        |
 | `Ctrl+Q`      | sai                                  |
 
-Configurações e tema valem para a sessão nas duas interfaces.
-
 ## Capturas de tela
 
 O escuro é o visual padrão das duas interfaces; todas as capturas vêm de pings reais para `1.1.1.1`.
