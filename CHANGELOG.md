@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- Session tabs in both UIs: open several pings, traceroutes and MTRs and run them side by side; in the desktop
+  UI the tabs can be dragged into split panes.
+- A menu bar at the top of both UIs, and a Quit command (`ctrl+q`).
+- MTR: hostname column (reverse DNS), a summary (hops, destination reached, worst loss, end-to-end average) and
+  a chart.
+- Export: the terminal report (`ctrl+s`) also writes a `.csv`; the desktop UI exports results as CSV and saves
+  a chart as PNG.
+- Standalone builds attached to each release: AppImage and `.tar.gz` for Linux, `.msi` and `.zip` for Windows.
+
+### Changed
+
+- Ping takes one or more hosts and shows per-host metrics and one chart line per host; the Multi-ping tab is
+  gone. The desktop UI probes the hosts concurrently.
+- The desktop extra needs `pyardor>=0.0.40`.
+
+### Fixed
+
+- Terminal UI: the table flickered while a tool ran.
+
 ## [0.2.2] - 2026-12-21
 
 ### Added

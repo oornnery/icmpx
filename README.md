@@ -93,36 +93,45 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 
 ## Terminal UI
 
-Four tabs (Ping, Multi-ping, Traceroute, MTR) with live charts, a command palette, a theme picker,
-settings and reports. Built on [tuitela](https://pypi.org/project/tuitela/).
+Ping, Traceroute and MTR in tabs: open as many of each as you want and they run side by side. Ping takes one
+or more hosts and draws a line per host. Menu bar, command palette, theme picker, settings, and reports of a
+run. Built on [tuitela](https://pypi.org/project/tuitela/).
 
-| Key           | Action                                             |
-| ------------- | -------------------------------------------------- |
-| `enter`       | start, from the host field                         |
-| `ctrl+r`      | start or stop the tool of the open tab             |
-| `esc`         | stop a running tool; close a dialog                |
-| `alt+1`..`4`  | go to a tab                                        |
-| `ctrl+s`      | save a report of the last run (`.txt` and `.svg`)  |
-| `ctrl+l`      | clear the table                                    |
-| `ctrl+p`      | command palette                                    |
-| `ctrl+t`      | theme picker                                       |
-| `f1`          | keys                                               |
-| `?`           | help (outside a text field)                        |
-| `f2`          | settings (timeout, payload, interval, hops, look)  |
-| `q`, `ctrl+c` | quit                                               |
+| Key                     | Action                                                    |
+| ----------------------- | --------------------------------------------------------- |
+| `enter`                 | start, from the host field                                |
+| `ctrl+r`                | start or stop the open tab                                |
+| `esc`                   | stop a running tool; close a dialog                       |
+| `alt+p` `alt+t` `alt+m` | new Ping, Traceroute or MTR tab                           |
+| `alt+w`                 | close the tab                                             |
+| `alt+1`..`9`            | go to a tab                                               |
+| `ctrl+pgdn` `ctrl+pgup` | next or previous tab                                      |
+| `ctrl+s`                | save a report of the last run (`.txt`, `.csv` and `.svg`) |
+| `ctrl+l`                | clear the table                                           |
+| `f10`                   | menu bar                                                  |
+| `ctrl+p`                | command palette                                           |
+| `ctrl+t`                | theme picker                                              |
+| `f1`                    | keys                                                      |
+| `?`                     | help (outside a text field)                               |
+| `f2`                    | settings (timeout, payload, interval, hops, look)         |
+| `ctrl+q`, `ctrl+c`      | quit                                                      |
 
 ## Desktop UI
 
-The same four tools with a latency chart, a command palette, light, dark and system themes, and a
-settings page. Built on [ardor](https://pypi.org/project/pyardor/).
+The same three tools, each page with its sessions in tabs that can be dragged into split panes. Metric cards,
+latency charts, CSV export, chart saved as PNG, a menu bar, a command palette, and light, dark and system
+themes. Built on [ardor](https://pypi.org/project/pyardor/).
 
-| Key      | Action                             |
-| -------- | ---------------------------------- |
-| `Ctrl+K` | command palette                    |
-| `Ctrl+B` | collapse the sidebar to icons      |
-| `1`..`4` | go to a page                       |
-| `s`      | start or stop the tool of the page |
-| `,`      | settings                           |
+| Key           | Action                            |
+| ------------- | --------------------------------- |
+| `Ctrl+K`      | command palette                   |
+| `n`           | new session of the current tool   |
+| `s`           | start or stop the current session |
+| `1`..`9`      | go to a tab of the current tool   |
+| `w`, `Ctrl+W` | close the current tab             |
+| `Ctrl+B`      | collapse the sidebar to icons     |
+| `,`           | settings                          |
+| `Ctrl+Q`      | quit                              |
 
 Settings and theme last for the session in both UIs.
 

@@ -29,8 +29,10 @@ from ardor import (
 
 from icmpx import Stats
 
+from .jobs import MtrRow
 from .state import TOOLS, Icmp, Session
 
+MIN_INTERVAL = 0.2  # seconds between ping rounds, as in the terminal UI
 CHART_ASPECT = 4  # width:height of the full-width charts
 TIMES = (("last", "Last"), ("avg", "Avg"), ("best", "Best"), ("worst", "Worst"), ("stdev", "StDev"))
 
@@ -141,7 +143,16 @@ def _chart_card(x: Session, title: str, description: str, chart: Any):
 
 
 def ping_view(s: Icmp, x: Session):
-    interval = Number(Icmp.ping_interval, min=0.2, max=10, step=0.1, label="Interval (s)", disabled=x.running)
+    interval = Number(
+        x.interval,
+        min=MIN_INTERVAL,
+        max=10,
+        step=0.1,
+        label="Interval (s)",
+        disabled=x.running,
+        on_change=partial(Icmp.set_interval, sid=x.id),
+        key=f"interval-{x.id}",
+    )
     yield _controls(x, interval, label="Hosts")
     yield Text("Separate hosts with spaces or commas.", size="sm", muted=True)
     if x.error or not x.rows:
@@ -149,7 +160,7 @@ def ping_view(s: Icmp, x: Session):
     if x.rows:
         yield _ping_cards(x.rows)
         yield _ping_chart(s, x)
-        rows = tuple({**_stats_row(host, st), "addr": addr} for host, addr, st in x.rows)
+        rows = tuple({**_stats_row(host, st), "addr": addr or "cannot resolve"} for host, addr, st in x.rows)
         columns = [TableColumn("name", "Host"), TableColumn("addr", "Address"), *STATS_COLUMNS]
         yield Table(rows, columns=columns, key=f"table-{x.id}")
 
@@ -180,9 +191,10 @@ def _ping_chart(s: Icmp, x: Session):
     lost = s.timeout * 1000
     series = {
         host: [lost if rtt is None else rtt for rtt in column]
-        for (host, _, _), column in zip(x.rows, zip(*x.history, strict=True), strict=True)
+        for (host, addr, _), column in zip(x.rows, zip(*x.history, strict=True), strict=True)
+        if addr is not None  # an unresolved host was never probed
     }
-    last = x.rows[0][2].sent
+    last = max(st.sent for _, _, st in x.rows)
     labels = range(last - len(x.history) + 1, last + 1)
     chart = LineChart(
         series, labels=labels, legend=len(series) > 1, aspect=CHART_ASPECT, label="Latency", key=f"chart-{x.id}"
@@ -230,12 +242,19 @@ def mtr_view(_s: Icmp, x: Session):
     yield Table(rows, columns=columns, hidden=("last",), key=f"table-{x.id}")  # room for the address and hostname
 
 
+def worst_loss(rows: tuple[MtrRow, ...]) -> tuple[float, int | None]:
+    """The highest loss among hops that answer at all (silent ones are 100%) and its hop: the shallowest on a tie,
+    None when nothing was lost."""
+    loss, ttl = max(((st.loss, -ttl) for ttl, addr, _, st in rows if addr != "*"), default=(0.0, 0))
+    return loss, -ttl if loss else None
+
+
 def _mtr_cards(x: Session):
     """Hops, whether the target answered, the lossiest hop that answers at all (silent ones are 100%), target avg."""
     *_, (_, last_addr, _, last) = x.rows
     reached = last_addr == x.addr
-    answering = [(st.loss, ttl) for ttl, addr, _, st in x.rows if addr != "*"]
-    loss, worst = max(answering, default=(0.0, None))
+    loss, worst = worst_loss(x.rows)
+    answering = any(addr != "*" for _, addr, _, _ in x.rows)
     with Grid(cols=4, gap=4):
         yield Card(Stat("Hops", len(x.rows)))
         yield Card(
@@ -245,7 +264,7 @@ def _mtr_cards(x: Session):
         yield Card(
             Stat(
                 "Worst loss",
-                f"{loss:.0f}%" if hop is not None else "--",
+                f"{loss:.0f}%" if answering else "--",
                 delta=hop,
                 tone="destructive" if loss else None,
             )

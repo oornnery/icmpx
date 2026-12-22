@@ -22,9 +22,11 @@ from ardor import (
 from .commands import KEYS, PALETTE_KEY, SETTINGS_KEY, SHORTCUTS, menu_bar, palette
 from .pages import mtr_page, ping_page, trace_page
 from .settings import settings_page
-from .state import TOOLS, Icmp
+from .state import MAX_SESSIONS, TOOLS, Icmp
 
 PAGES = {"ping": ping_page, "trace": trace_page, "mtr": mtr_page, "settings": settings_page}
+# every running ping or MTR holds a pool thread for as long as it runs: room for all tabs, plus a few spare
+JOB_THREADS = len(TOOLS) * MAX_SESSIONS + 4
 MENUBAR_CSS = ".ui-menubar { border: 0; box-shadow: none; background: transparent; }"  # a thin strip, no box
 CHART_DARK = {"chart-1": "oklch(0.623 0.214 259.815)"}  # the default first series blue is too dim on dark
 
@@ -71,6 +73,7 @@ def build_app(state: Icmp | None = None) -> App[Icmp]:
         on_close=Icmp.shutdown,
         tokens_dark=CHART_DARK,
         css=[MENUBAR_CSS],
+        workers=JOB_THREADS,
         size=(1200, 800),
     )
 

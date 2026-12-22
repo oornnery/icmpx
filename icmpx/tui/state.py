@@ -7,7 +7,7 @@ from tuitela import Field, MenuState, Model
 from icmpx._models import Hop, Reply, Stats
 
 TOOLS = {"ping": "Ping", "trace": "Traceroute", "mtr": "MTR"}  # kind -> name
-MIN_INTERVAL = 0.05  # seconds; anything faster floods the target
+MIN_INTERVAL = 0.2  # seconds; anything faster floods the target (the desktop app has the same floor)
 MAX_INTERVAL = 10.0  # seconds; the job sleeps the whole interval before Stop can reach it
 MAX_ROWS = 500  # replies kept per host for the chart
 MAX_HOSTS = 10  # hosts in one Ping tab: each is a thread and a line of the chart
@@ -103,6 +103,11 @@ class State(Model):
     @property
     def running(self) -> bool:
         return self.tool.running
+
+    @property
+    def ran(self) -> bool:
+        """The open tab's tool has results: running or stopped."""
+        return self.tool.started > 0
 
     @property
     def finished(self) -> bool:

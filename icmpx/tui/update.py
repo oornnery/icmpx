@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING, Any
 
 from tuitela import Field, fx, remove_at, set_at
 
-from .jobs import mtr_job, ping_job, trace_job
+from icmpx._models import TIME_EXCEEDED
+
+from .jobs import Round, mtr_job, own_thread, ping_job, trace_job
 from .state import (
     MAX_HOSTS,
     MAX_INTERVAL,
@@ -32,7 +34,7 @@ from .state import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from icmpx._models import Hop, Reply
+    from icmpx._models import Hop
 
 Result = State | tuple[State, Any]  # what an update function returns: the model, or the model and a cmd
 JOB = "job"  # first part of a job's name: (JOB, session id) or, for a Ping host, (JOB, session id, host)
@@ -69,21 +71,14 @@ def _current(m: State, sid: int, run: int) -> bool:
     return s is not None and s.running and s.run == run
 
 
-def _job(
-    fn: Callable[[], Any],
-    sid: int,
-    run: int,
-    on_progress: Callable[..., Any],
-    *,
-    name: Any = None,
-    on_error: Callable[..., Any] | None = None,
-) -> Any:
+def _job(fn: Callable[[], Any], sid: int, run: int, on_progress: Callable[..., Any]) -> Any:
+    """The session's one job, on a thread of its own (see `own_thread`)."""
     return fx.work(
-        fn,
-        name=name or (JOB, sid),
+        own_thread(fn),
+        name=(JOB, sid),
         on_progress=on_progress,
         on_done=partial(done, sid=sid, run=run),
-        on_error=on_error or partial(failed, sid=sid, run=run),
+        on_error=partial(failed, sid=sid, run=run),
     )
 
 
@@ -99,9 +94,8 @@ def stop(m: State, *, sid: int) -> tuple[State, list[Any]]:
     s = _get(m, sid)
     if s is None:
         return m, []
-    names = [(JOB, sid, host) for host, _ in s.tallies] if isinstance(s, Ping) else [(JOB, sid)]
     m = _put(m, sid, running=False, ended=time.time() if s.running else s.ended)
-    return m, [*(fx.cancel(name) for name in names), *_focus(m, sid)]
+    return m, [fx.cancel((JOB, sid)), *_focus(m, sid)]
 
 
 def stop_current(m: State) -> Result:
@@ -141,13 +135,16 @@ def has_tab(index: int, m: State) -> bool:
     return index < len(m.tabs)
 
 
+def _fresh(m: State, kind: str) -> Session:
+    """A new session with the next id; a Ping takes the interval of the settings."""
+    s = NEW[kind](id=m.next_id)
+    return s.set(interval=Field(f"{m.prefs.interval:g}", allowed=NUMBER)) if isinstance(s, Ping) else s
+
+
 def new_tab(m: State, kind: str) -> Result:
     if len(m.tabs) >= MAX_TABS:
         return m, fx.toast(f"{MAX_TABS} tabs open: close one first (alt+w)", "warning")
-    s = NEW[kind](id=m.next_id)
-    if isinstance(s, Ping):
-        s = s.set(interval=Field(f"{m.prefs.interval:g}", allowed=NUMBER))
-    m = m.set(tabs=(*m.tabs, s), next_id=m.next_id + 1)
+    m = m.set(tabs=(*m.tabs, _fresh(m, kind)), next_id=m.next_id + 1)
     return set_tab(m, len(m.tabs) - 1)
 
 
@@ -156,23 +153,22 @@ def close_tab(m: State, index: int | None = None) -> Result:
     index = m.tab if index is None else index
     m, cancels = stop(m, sid=m.tabs[index].id)
     tabs = remove_at(m.tabs, index)
-    m = m.set(tabs=tabs or (Ping(id=m.next_id),), next_id=m.next_id + (not tabs))
+    m = m.set(tabs=tabs or (_fresh(m, "ping"),), next_id=m.next_id + (not tabs))
     m, focus = set_tab(m, min(m.tab - (index < m.tab), len(m.tabs) - 1))
     return m, [*cancels, *focus]
 
 
-def clear(m: State) -> State:
+def clear(m: State) -> Result:
+    """Empty the open tab, stopping its run first (as the desktop does)."""
     s = m.tool
-    return _put(m, s.id, error="", started=0.0, ended=0.0, **CLEARED[s.kind])
+    m, cancels = stop(m, sid=s.id)
+    return _put(m, s.id, error="", started=0.0, ended=0.0, **CLEARED[s.kind]), cancels
 
 
 def applied(m: State, prefs: Prefs | None = None) -> State:
-    """The settings dialog closed: Save gives the new Prefs, esc or Cancel gives None."""
-    if prefs is None:
-        return m
-    interval = f"{prefs.interval:g}"
-    tabs = tuple(s.set(interval=Field(interval, allowed=NUMBER)) if isinstance(s, Ping) else s for s in m.tabs)
-    return m.set(prefs=prefs, tabs=tabs)
+    """The settings dialog closed: Save gives the new Prefs (a new Ping tab takes their interval), esc or Cancel
+    gives None. The open tabs keep the interval typed in them."""
+    return m if prefs is None else m.set(prefs=prefs)
 
 
 # ------------------------------------------------------------ the tools
@@ -202,36 +198,25 @@ def start_ping(m: State) -> Result:
     m, cancels = stop(m, sid=s.id)  # enter in a field starts again while running
     m, run = _begin(m, s, " ".join(hosts))
     m = _put(m, s.id, tallies=tuple((host, Tally()) for host in hosts), history=((),) * len(hosts))
-    jobs = [
-        _job(
-            partial(ping_job, host, float(s.interval.value), m.prefs),
-            s.id,
-            run,
-            partial(got_ping, sid=s.id, run=run, index=i),
-            name=(JOB, s.id, host),
-            on_error=partial(ping_failed, sid=s.id, run=run, host=host),
-        )
-        for i, host in enumerate(hosts)
-    ]
-    return m, [*cancels, *jobs, *_focus(m, s.id)]
+    job = partial(ping_job, hosts, float(s.interval.value), m.prefs)
+    return m, [*cancels, _job(job, s.id, run, partial(got_ping, sid=s.id, run=run)), *_focus(m, s.id)]
 
 
-def got_ping(m: State, reply: Reply, *, sid: int, run: int, index: int) -> State:
+def got_ping(m: State, replies: Round, *, sid: int, run: int) -> Result:
+    """A round: each host's reply, or why it dropped out (the other hosts keep going; the run ends with the last)."""
     s = _get(m, sid)
     if not isinstance(s, Ping) or not _current(m, sid, run):
         return m
-    host, tally = s.tallies[index]
-    history = set_at(s.history, index, (*s.history[index], reply)[-MAX_ROWS:])
-    return _put(m, sid, tallies=set_at(s.tallies, index, (host, tally.add(reply))), history=history)
-
-
-def ping_failed(m: State, error: str, *, sid: int, run: int, host: str) -> Result:
-    """Only this host's job ended: the other hosts keep going, and the run ends with the last one."""
-    s = _get(m, sid)
-    if not isinstance(s, Ping) or not _current(m, sid, run):
-        return m
-    m = _put(m, sid, error=f"{host}: {error}", dead=s.dead + 1)
-    return stop(m, sid=sid) if s.dead + 1 == len(s.tallies) else m
+    tallies, history, error, dead = s.tallies, s.history, s.error, s.dead
+    for i, reply in replies:
+        host, tally = tallies[i]
+        if isinstance(reply, str):
+            error, dead = f"{host}: {reply}", dead + 1
+            continue
+        tallies = set_at(tallies, i, (host, tally.add(reply)))
+        history = set_at(history, i, (*history[i], reply)[-MAX_ROWS:])
+    m = _put(m, sid, tallies=tallies, history=history, error=error, dead=dead)
+    return stop(m, sid=sid) if dead == len(tallies) else m
 
 
 def _start_route(m: State, job: Callable[..., Any], got: Callable[..., Any]) -> Result:
@@ -258,13 +243,16 @@ def start_mtr(m: State) -> Result:
 
 
 def got_mtr(m: State, hop: Hop, *, sid: int, run: int) -> State:
+    """Hops past the target come from a pass whose probe to it was lost: noise. When a router answers where the
+    target did, the route grew: the target is unknown again, and that row starts over as the router's."""
     s = _get(m, sid)
     if not isinstance(s, Mtr) or not _current(m, sid, run) or 0 < s.end < hop.ttl:
         return m
     reply = hop.replies[0]
-    end = hop.ttl if reply.ok else s.end
+    grew = hop.ttl == s.end and reply.type == TIME_EXCEEDED
+    end = hop.ttl if reply.ok else 0 if grew else s.end
     hops = (s.hops + (Tally(),) * (hop.ttl - len(s.hops)))[: end or None]
-    tally = hops[hop.ttl - 1].add(reply)
+    tally = (Tally() if grew else hops[hop.ttl - 1]).add(reply)
     tally = tally.set(name=hop.hostname or tally.name)
     trail = (*s.trail, reply)[-MAX_ROWS:] if hop.ttl == end else s.trail
     return _put(m, sid, end=end, hops=set_at(hops, hop.ttl - 1, tally), trail=trail)

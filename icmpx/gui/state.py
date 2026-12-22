@@ -1,6 +1,7 @@
 """The app state: open sessions (one tool each, run in parallel), the settings and every handler the pages call."""
 
 import dataclasses
+import threading
 from functools import partial
 from typing import Any, Literal
 
@@ -32,6 +33,7 @@ TOOLS = {
 }
 CHARTS = ("ping", "mtr")  # tools whose page has a chart
 MAX_SESSIONS = 9  # tabs per tool: one per number key
+MAX_HOSTS = 10  # per ping, as in the terminal UI
 MAX_ROUNDS = 60  # ping rounds kept for the chart, per host
 THEMES = ("light", "dark", "system")
 
@@ -47,9 +49,11 @@ class Session(State):
     running: bool = False
     run: int = 0
     error: str = ""
-    rows: tuple[Any, ...] = ()  # ping: (host, address, Stats); traceroute: Hop; MTR: jobs.MtrRow
+    rows: tuple[Any, ...] = ()  # ping: (host, address or None, Stats); traceroute: Hop; MTR: jobs.MtrRow
     history: tuple[tuple[float | None, ...], ...] = ()  # ping: one RTT per host per round, None when lost
     addr: str = ""  # MTR: the target's address; the last hop is the destination when it matches
+    interval: float = 1.0  # ping: seconds between rounds, from the settings when the tab opens
+    halt: threading.Event | None = None  # set by Stop, so the job leaves its pause at once (see jobs)
 
     @property
     def title(self) -> str:
@@ -60,8 +64,8 @@ class Session(State):
         return f"{self.title} {self.started}" if self.started else f"New {self.title}"
 
 
-def new_session(sid: int, tool: str) -> Session:
-    return Session(id=sid, tool=tool, target=Field(TOOLS[tool][2]))
+def new_session(sid: int, tool: str, interval: float = 1.0) -> Session:
+    return Session(id=sid, tool=tool, target=Field(TOOLS[tool][2]), interval=interval)
 
 
 def _docs(layout: WorkspaceLayout) -> set[str]:
@@ -109,8 +113,14 @@ class Icmp(State):
     def _put(self, sid: int, **changes: Any) -> None:
         self.sessions = tuple(x.set(**changes) if x.id == sid else x for x in self.sessions)
 
+    def _halt(self, s: Session) -> None:
+        cancel(_key(s.id))
+        if s.halt is not None:
+            s.halt.set()
+
     def _drop(self, sid: int) -> None:
-        cancel(_key(sid))
+        if (s := self.find(sid)) is not None:
+            self._halt(s)
         self.sessions = tuple(x for x in self.sessions if x.id != sid)
 
     # sessions
@@ -123,7 +133,7 @@ class Icmp(State):
             toast(f"At most {MAX_SESSIONS} {TOOLS[tool][0]} tabs: close one first", tone="warning")
             return
         sid, self.next_id = self.next_id, self.next_id + 1
-        self.sessions = (*self.sessions, new_session(sid, tool))
+        self.sessions = (*self.sessions, new_session(sid, tool, self.ping_interval))
         setattr(self, f"{tool}_tabs", open_doc(self.tabs(tool), str(sid)))
         self.current = sid
         navigate(tool)
@@ -166,32 +176,34 @@ class Icmp(State):
 
     # the current session's tool
 
-    def _job(self, s: Session) -> tuple[Any, tuple[Any, ...], str] | None:
+    def _job(self, s: Session, halt: threading.Event) -> tuple[Any, tuple[Any, ...], str] | None:
         """The job, its arguments (settings read now) and the label target; None when the target is empty."""
         if s.tool == "ping":
             names = jobs.hosts(s.target.value)
-            return (
-                (jobs.ping_job, (names, self.ping_interval, self.timeout, self.size), " ".join(names))
-                if names
-                else None
-            )
+            args = (names, s.interval, self.timeout, self.size, halt)
+            return (jobs.ping_job, args, " ".join(names)) if names else None
         if not (host := s.target.value.strip()):
             return None
         if s.tool == "trace":
-            args = (host, self.timeout, self.size, self.max_hops, self.trace_probes, self.resolve_names)
+            args = (host, self.timeout, self.size, self.max_hops, self.trace_probes, self.resolve_names, halt)
             return jobs.trace_job, args, host
-        return jobs.mtr_job, (host, self.timeout, self.size, self.max_hops, self.resolve_names), host
+        return jobs.mtr_job, (host, self.timeout, self.size, self.max_hops, self.resolve_names, halt), host
 
     def start(self, sid: int | None = None) -> None:
         """Start that session (its tab's button and Enter), or the one on screen (keys, menus)."""
         if (s := self.session() if sid is None else self.find(sid)) is None or s.running:
             return
-        if (job := self._job(s)) is None:
+        if s.tool == "ping" and len(jobs.hosts(s.target.value)) > MAX_HOSTS:
+            toast(f"At most {MAX_HOSTS} hosts per ping", tone="warning")
+            return
+        halt = threading.Event()
+        if (job := self._job(s, halt)) is None:
             toast("Enter one or more hosts" if s.tool == "ping" else "Enter a host", tone="warning")
             return
         fn, args, started = job
         run = s.run + 1
-        self._put(s.id, running=True, error="", rows=(), history=(), addr="", run=run, started=started)
+        changes = {"running": True, "error": "", "rows": (), "history": (), "addr": "", "run": run, "halt": halt}
+        self._put(s.id, started=started, **changes)
         guard = {"sid": s.id, "run": run}
         background(
             fn,
@@ -204,7 +216,7 @@ class Icmp(State):
 
     def stop(self, sid: int | None = None) -> None:
         if (s := self.session() if sid is None else self.find(sid)) is not None:
-            cancel(_key(s.id))
+            self._halt(s)
             self._put(s.id, running=False)
 
     def toggle(self) -> None:
@@ -231,7 +243,7 @@ class Icmp(State):
         if (s := self._live(sid, run)) is None:
             return
         if s.tool == "ping":
-            history = (*s.history, tuple(r.rtt for _, _, r, _ in item))[-MAX_ROUNDS:]
+            history = (*s.history, tuple(None if r is None else r.rtt for _, _, r, _ in item))[-MAX_ROUNDS:]
             self._put(sid, rows=tuple((host, addr, stats) for host, addr, _, stats in item), history=history)
         elif s.tool == "trace":
             self._put(sid, rows=(*s.rows, item))
@@ -244,7 +256,8 @@ class Icmp(State):
 
     def failed(self, exc: Exception, *, sid: int, run: int) -> None:
         if (s := self.find(sid)) is not None and s.run == run:
-            self._put(sid, running=False, error=jobs.describe(exc))
+            self._put(sid, running=False)  # first: whatever the text, the tab gets its Start back
+            self._put(sid, error=jobs.describe(exc))
 
     # export
 
@@ -294,9 +307,12 @@ class Icmp(State):
     def show_help(self) -> None:
         self.help = True
 
+    def set_interval(self, value: float, *, sid: int) -> None:
+        self._put(sid, interval=value)  # `Number` has clamped it to its range
+
     def shutdown(self) -> None:
         for s in self.sessions:
-            cancel(_key(s.id))
+            self._halt(s)
 
     def quit(self) -> None:
         self.shutdown()  # quit_app skips on_close

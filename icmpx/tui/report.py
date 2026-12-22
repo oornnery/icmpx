@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 STAMP = "%Y%m%d-%H%M%S"
 WHEN = "%Y-%m-%d %H:%M:%S"
 MAX_SLUG = 40  # characters of the target kept in the file name
+FORMULA = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet runs a cell starting so as a formula
 
 
 def slug(target: str) -> str:
@@ -51,9 +52,15 @@ def write(base: str, body: str, table: Sequence[Sequence[str]], frame: Any) -> t
     txt, sheet, svg = Path(f"{base}.txt"), Path(f"{base}.csv"), Path(f"{base}.svg")
     txt.write_text(body, encoding="utf-8")
     with sheet.open("w", newline="", encoding="utf-8") as f:
-        csv.writer(f).writerows(table)
+        csv.writer(f).writerows([_cell(cell) for cell in row] for row in table)
     save_frame(frame, svg)
     return str(txt), str(sheet), str(svg)
+
+
+def _cell(text: str) -> str:
+    """A CSV cell a spreadsheet shows as text: a host typed as "=HYPERLINK(...)" gets a leading quote. The lone
+    "-" of a missing value is no formula and stays as it is."""
+    return f"'{text}" if text.startswith(FORMULA) and text != "-" else text
 
 
 def name(tool: str, target: str, when: float) -> str:

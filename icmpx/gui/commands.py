@@ -26,7 +26,8 @@ TOGGLE_KEY = "s"
 NEW_KEY = "n"
 SETTINGS_KEY = ","
 SIDEBAR_KEY = "ctrl+b"
-CLOSE_KEY = "ctrl+w"
+CLOSE_KEY = "w"  # works in --web too, where the browser keeps Ctrl+W to close its own tab
+NATIVE_CLOSE_KEY = "ctrl+w"
 QUIT_KEY = "ctrl+q"
 KEYS = {str(n): partial(Icmp.jump, index=n - 1) for n in range(1, MAX_SESSIONS + 1)} | {
     TOGGLE_KEY: Icmp.toggle,
@@ -34,6 +35,7 @@ KEYS = {str(n): partial(Icmp.jump, index=n - 1) for n in range(1, MAX_SESSIONS +
     SETTINGS_KEY: partial(Icmp.go, page="settings"),
     SIDEBAR_KEY: Icmp.toggle_sidebar,
     CLOSE_KEY: Icmp.close,
+    NATIVE_CLOSE_KEY: Icmp.close,
     QUIT_KEY: Icmp.quit,
 }
 
@@ -49,7 +51,8 @@ SHORTCUTS = {
         (f"1 ... {MAX_SESSIONS}", "Go to a tab of the current tool"),
         (NEW_KEY, "New session of the current tool"),
         (TOGGLE_KEY, "Start or stop the current session"),
-        (CLOSE_KEY, "Close the current session"),
+        (CLOSE_KEY, "Close the current tab"),
+        (NATIVE_CLOSE_KEY, "Close the current tab (desktop window only)"),
     ],
     "App": [
         (PALETTE_KEY, "Open the command palette"),
@@ -77,7 +80,7 @@ def _session_items(s: Icmp) -> tuple[list[Entry], list[Entry]]:
         file.append(MenuItem("Export results as CSV", Icmp.export_csv, icon="download", key="export"))
         if x.tool in CHARTS:
             file.append(MenuItem("Save chart as PNG", Icmp.save_chart, icon="image-down", key="chart"))
-    file.append(MenuItem("Close session", Icmp.close, icon="x", shortcut=_show(CLOSE_KEY), key="close"))
+    file.append(MenuItem("Close tab", Icmp.close, icon="x", shortcut=_show(CLOSE_KEY), key="close"))
     tools: list[Entry] = [
         MenuItem(
             "Stop" if x.running else "Start",

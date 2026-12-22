@@ -69,7 +69,7 @@ update.key("ctrl+pgup", help="previous tab")(partial(step_tab, delta=-1))
 for _i in range(MAX_TABS):
     update.key(f"alt+{_i + 1}", help=f"go to tab {_i + 1}", when=partial(has_tab, _i))(partial(set_tab, index=_i))
 update.key("ctrl+s", help="save report", when="finished")(save_report)
-update.key("ctrl+l", help="clear table", when="finished")(clear)
+update.key("ctrl+l", help="clear", when="ran")(clear)
 update.key("f1", help="keys")(open_keys)
 update.key("f2", help="settings")(open_settings)
 update.key(MENU_KEY, help="menu")(open_menu)

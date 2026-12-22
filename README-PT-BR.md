@@ -95,36 +95,45 @@ segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS revers
 
 ## Interface de terminal
 
-Quatro abas (Ping, Multi-ping, Traceroute, MTR) com gráficos ao vivo, paleta de comandos, seletor de
-temas, configurações e relatórios. Feita com [tuitela](https://pypi.org/project/tuitela/).
+Ping, Traceroute e MTR em abas: abra quantas quiser de cada e elas rodam lado a lado. O Ping aceita um ou
+mais hosts e desenha uma linha por host. Barra de menus, paleta de comandos, seletor de tema, configurações
+e relatórios de uma execução. Feita com [tuitela](https://pypi.org/project/tuitela/).
 
-| Tecla         | Ação                                                    |
-| ------------- | ------------------------------------------------------- |
-| `enter`       | inicia, a partir do campo de host                       |
-| `ctrl+r`      | inicia ou para a ferramenta da aba aberta               |
-| `esc`         | para a ferramenta em execução; fecha um diálogo         |
-| `alt+1`..`4`  | vai para uma aba                                        |
-| `ctrl+s`      | salva um relatório da última execução (`.txt` e `.svg`) |
-| `ctrl+l`      | limpa a tabela                                          |
-| `ctrl+p`      | paleta de comandos                                      |
-| `ctrl+t`      | seletor de temas                                        |
-| `f1`          | teclas                                                  |
-| `?`           | ajuda (fora de um campo de texto)                       |
-| `f2`          | configurações (timeout, carga, intervalo, saltos, look) |
-| `q`, `ctrl+c` | sai                                                     |
+| Tecla                   | Ação                                                            |
+| ----------------------- | --------------------------------------------------------------- |
+| `enter`                 | inicia, a partir do campo de host                               |
+| `ctrl+r`                | inicia ou para a aba aberta                                     |
+| `esc`                   | para a ferramenta em execução; fecha um diálogo                 |
+| `alt+p` `alt+t` `alt+m` | nova aba de Ping, Traceroute ou MTR                             |
+| `alt+w`                 | fecha a aba                                                     |
+| `alt+1`..`9`            | vai para uma aba                                                |
+| `ctrl+pgdn` `ctrl+pgup` | próxima aba ou aba anterior                                     |
+| `ctrl+s`                | salva um relatório da última execução (`.txt`, `.csv` e `.svg`) |
+| `ctrl+l`                | limpa a tabela                                                  |
+| `f10`                   | barra de menus                                                  |
+| `ctrl+p`                | paleta de comandos                                              |
+| `ctrl+t`                | seletor de tema                                                 |
+| `f1`                    | teclas                                                          |
+| `?`                     | ajuda (fora de um campo de texto)                               |
+| `f2`                    | configurações (timeout, payload, intervalo, saltos, aparência)  |
+| `ctrl+q`, `ctrl+c`      | sai                                                             |
 
 ## Interface desktop
 
-As mesmas quatro ferramentas com gráfico de latência, paleta de comandos, temas claro, escuro e do
-sistema, e uma página de configurações. Feita com [ardor](https://pypi.org/project/pyardor/).
+As mesmas três ferramentas, cada página com suas sessões em abas que podem ser arrastadas para painéis lado
+a lado. Cartões de métricas, gráficos de latência, exportação em CSV, gráfico salvo em PNG, barra de menus,
+paleta de comandos e temas claro, escuro e do sistema. Feita com [ardor](https://pypi.org/project/pyardor/).
 
-| Tecla    | Ação                                  |
-| -------- | ------------------------------------- |
-| `Ctrl+K` | paleta de comandos                    |
-| `Ctrl+B` | recolhe a sidebar para ícones         |
-| `1`..`4` | vai para uma página                   |
-| `s`      | inicia ou para a ferramenta da página |
-| `,`      | configurações                         |
+| Tecla         | Ação                                 |
+| ------------- | ------------------------------------ |
+| `Ctrl+K`      | paleta de comandos                   |
+| `n`           | nova sessão da ferramenta atual      |
+| `s`           | inicia ou para a sessão atual        |
+| `1`..`9`      | vai para uma aba da ferramenta atual |
+| `w`, `Ctrl+W` | fecha a aba atual                    |
+| `Ctrl+B`      | recolhe a sidebar para ícones        |
+| `,`           | configurações                        |
+| `Ctrl+Q`      | sai                                  |
 
 Configurações e tema valem para a sessão nas duas interfaces.
 

@@ -17,7 +17,8 @@ from ardor.testing import Tester
 from icmpx import Hop, Reply, Stats, gui
 from icmpx.gui import jobs, state
 from icmpx.gui.commands import KEYS
-from icmpx.gui.state import Session
+from icmpx.gui.pages import worst_loss
+from icmpx.gui.state import Session, new_session
 
 WAIT_S = 5.0
 HOPS = ("10.0.0.1", None, "192.0.2.9")  # the middle router never answers
@@ -65,6 +66,8 @@ def silent_probe(_client: FakeClient, target: str, *, ttl: int | None = None, **
 def _resolve(host: str) -> str:
     if host == "bad.invalid":
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+    if ".." in host:
+        raise UnicodeError("encoding with 'idna' codec failed (label empty or too long)")  # what getaddrinfo raises
     return host
 
 
@@ -75,7 +78,7 @@ def tester(monkeypatch: pytest.MonkeyPatch) -> Iterator[Tester[gui.Icmp]]:
     monkeypatch.setattr(jobs, "reverse_dns", lambda addr: f"name-{addr}")
     monkeypatch.setattr(jobs, "ROUND_S", 0.01)
     monkeypatch.setattr(FakeClient, "used", [])
-    t = Tester(gui.build_app(gui.Icmp(ping_interval=0.01)))
+    t = Tester(gui.build_app(gui.Icmp(ping_interval=0.01, sessions=(new_session(1, "ping", 0.01),))))
     yield t
     t.close()
 
@@ -187,13 +190,62 @@ def test_ping_keeps_a_capped_history(tester: Tester[gui.Icmp], monkeypatch: pyte
     assert len(current(tester.state).history) == 5
 
 
-def test_bad_host_shows_an_error(tester: Tester[gui.Icmp]) -> None:
-    tester.type("target-1", "127.0.0.1 bad.invalid")
+def test_a_ping_with_no_resolvable_host_fails(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "bad.invalid")
     tester.click("start-1")  # the job fails at once, so waiting for it is fine
     x = current(tester.state)
     assert not x.running
     assert "bad.invalid" in x.error
     assert tester.find("error").props["title"] == "Ping failed"
+
+
+def test_an_invalid_name_fails_and_gives_start_back(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "x..y")
+    tester.click("start-1")
+    x = current(tester.state)
+    assert (x.running, "x..y" in x.error) == (False, True)
+    assert tester.find("start-1")
+
+
+def test_an_unresolvable_host_does_not_stop_the_others(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", "127.0.0.1 bad.invalid")
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 2)
+    press(tester, "stop-1")
+    x = current(tester.state)
+    assert [(host, addr) for host, addr, _ in x.rows] == [("127.0.0.1", "127.0.0.1"), ("bad.invalid", None)]
+    assert (x.error, x.rows[1][2].sent) == ("", 0)
+
+
+def test_a_ping_takes_at_most_ten_hosts(tester: Tester[gui.Icmp]) -> None:
+    tester.type("target-1", " ".join(f"10.0.0.{n}" for n in range(1, state.MAX_HOSTS + 2)))
+    tester.click("start-1")
+    assert not current(tester.state).running
+    assert tester.toasts[-1] == f"At most {state.MAX_HOSTS} hosts per ping"
+
+
+def test_each_ping_tab_has_its_own_interval(tester: Tester[gui.Icmp]) -> None:
+    second = open_tool(tester, "ping")
+    tester.change(f"interval-{second}", 3.0)
+    assert [x.interval for x in tester.state.sessions] == [0.01, 3.0]
+
+
+def test_stop_gives_the_thread_back_without_waiting_out_the_interval(tester: Tester[gui.Icmp]) -> None:
+    tester.change("interval-1", 10.0)
+    press(tester, "start-1")
+    wait_for(tester, lambda s: _sent(s) >= 1)  # now in its 10 s pause
+    started = time.monotonic()
+    tester.click("stop-1")  # settles: waits for the job to end
+    assert time.monotonic() - started < 1
+
+
+def test_more_running_sessions_than_ardors_default_pool(tester: Tester[gui.Icmp]) -> None:
+    ids = [1, *(open_tool(tester, "ping") for _ in range(5))]
+    for sid in ids:
+        hit(tester, str(ids.index(sid) + 1))  # its tab
+        press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: all(x.rows and x.rows[0][2].sent >= 1 for x in s.sessions))
+    assert len(ids) > 4  # ardor's default `workers`
 
 
 def test_sessions_run_at_once_and_keep_their_own_results(tester: Tester[gui.Icmp]) -> None:
@@ -303,6 +355,21 @@ def test_mtr_lookups_do_not_hold_up_the_probes(tester: Tester[gui.Icmp], monkeyp
     tester.click(f"stop-{sid}")
 
 
+def test_mtr_follows_a_route_that_grows(tester: Tester[gui.Icmp], monkeypatch: pytest.MonkeyPatch) -> None:
+    sid = open_tool(tester, "mtr")
+    press(tester, f"start-{sid}")
+    wait_for(tester, lambda s: len(current(s).rows) == len(HOPS) and current(s).rows[0][3].sent >= 2)
+    monkeypatch.setitem(globals(), "HOPS", ("10.0.0.1", None, "10.0.0.7", "192.0.2.9"))  # one router more
+    wait_for(tester, lambda s: len(current(s).rows) == 4 and current(s).rows[3][1] == "192.0.2.9")
+    press(tester, f"stop-{sid}")
+
+
+def test_worst_loss_needs_a_loss_and_picks_the_shallowest_hop() -> None:
+    lossy, clean, silent = Stats(sent=4, received=2), Stats(sent=4, received=4), Stats(sent=4)
+    assert worst_loss(((1, "a", "", clean), (2, "*", "", silent), (3, "b", "", clean))) == (0.0, None)
+    assert worst_loss(((1, "a", "", clean), (2, "b", "", lossy), (3, "c", "", lossy))) == (50.0, 2)
+
+
 def test_mtr_skips_hostnames_when_the_setting_is_off(tester: Tester[gui.Icmp]) -> None:
     tester.navigate("settings")
     tester.change("resolve", False)
@@ -342,7 +409,7 @@ def test_quit_is_in_the_palette_and_the_menu_bar(tester: Tester[gui.Icmp]) -> No
     menus = {menu["label"]: [item.get("text") for item in menu["items"]] for menu in bar}
     assert list(menus) == ["File", "View", "Tools", "Help"]
     assert "Quit" in menus["File"]
-    assert "ctrl+q" in KEYS
+    assert {"ctrl+q", "ctrl+w", "w"} <= set(KEYS)  # w: Ctrl+W never reaches the page in a browser
     tester.send("menubar", "item:0:0:new-mtr")
     assert (tester.page, current(tester.state).tool) == ("mtr", "mtr")
 
