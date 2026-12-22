@@ -68,7 +68,7 @@ PROBE_REM = 4.5  # one "123.4 ms" of a traceroute hop
 STATS_COLUMNS = [
     TableColumn("sent", "Sent", width=64, align="right"),
     TableColumn("loss", "Loss", width=64, align="right"),
-    *(TableColumn(name, title, width=84, align="right") for name, title in TIMES),
+    *(TableColumn(name, title, width=80, align="right") for name, title in TIMES),
 ]
 
 

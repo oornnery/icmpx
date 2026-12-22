@@ -53,7 +53,7 @@ def sidebar(s: Icmp):
     def wanted(target: str) -> bool:
         return query in target.lower()
 
-    with Sidebar(title="icmpx", subtitle="ICMP tools", icon="radio-tower", collapsed=s.collapsed):
+    with Sidebar(title="icmpx", subtitle=f"v{s.version}", icon="radio-tower", collapsed=s.collapsed):
         with SidebarGroup():
             yield NavItem("New tab", icon="plus", on_click=Icmp.new_tab, key="new-tab")
             if not s.collapsed:

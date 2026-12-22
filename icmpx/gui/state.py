@@ -185,7 +185,7 @@ class Icmp(State):
     query: Field = Field("")  # the sidebar filter
     prefs: Any = None  # ardor's `app.prefs`: the settings, look and saved targets are written there when they change
     data: Any = None  # ardor's `app.data`: the recent runs with their results
-    socket_mode: str = ""  # shown in the status bar
+    socket_mode: str = ""  # shown by the header's status
     version: str = ""
 
     def find(self, sid: int) -> Session | None:
