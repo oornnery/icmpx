@@ -1,7 +1,8 @@
-"""Run reports: a plain-text summary and an SVG of the screen, written next to where icmpx runs."""
+"""Run reports: a plain-text summary, the table as CSV and an SVG of the screen, written where icmpx runs."""
 
 from __future__ import annotations
 
+import csv
 import re
 import time
 from pathlib import Path
@@ -44,12 +45,15 @@ def text(
     return "\n".join(lines) + "\n"
 
 
-def write(base: str, body: str, frame: Any) -> tuple[str, str]:
-    """Write `base`.txt and `base`.svg (the frame, through tuitela's exporter) in the current directory."""
-    txt, svg = Path(f"{base}.txt"), Path(f"{base}.svg")
+def write(base: str, body: str, table: Sequence[Sequence[str]], frame: Any) -> tuple[str, str, str]:
+    """Write `base`.txt, `base`.csv (`table`: the columns, then the rows) and `base`.svg (the frame, through
+    tuitela's exporter) in the current directory."""
+    txt, sheet, svg = Path(f"{base}.txt"), Path(f"{base}.csv"), Path(f"{base}.svg")
     txt.write_text(body, encoding="utf-8")
+    with sheet.open("w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(table)
     save_frame(frame, svg)
-    return str(txt), str(svg)
+    return str(txt), str(sheet), str(svg)
 
 
 def name(tool: str, target: str, when: float) -> str:

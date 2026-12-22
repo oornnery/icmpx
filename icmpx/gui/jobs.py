@@ -1,14 +1,18 @@
-"""The four jobs, run in ardor's thread pool. Each owns its Client (a Client is not thread-safe), so `cancel(key)`
+"""The three jobs, run in ardor's thread pool. Each owns its Client (a Client is not thread-safe), so `cancel(key)`
 stops it at the next yield and closing the generator closes the socket. They take the settings read at start."""
 
 import socket
 import time
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 
 from icmpx import Client, Hop, Reply, SocketPermissionError, Stats, resolve, reverse_dns
 from icmpx._models import DEST_UNREACHABLE
 
-ROUND_S = 1.0  # pause between multi-ping rounds and MTR passes
+ROUND_S = 1.0  # pause between MTR passes
+MAX_WORKERS = 32  # threads probing one ping round; each host keeps its own Client
+DNS_WORKERS = 4  # reverse lookups of one MTR session
 
 
 def _resolve(host: str) -> str:
@@ -35,27 +39,21 @@ def _pause(started: float, seconds: float) -> None:
     time.sleep(max(0.0, seconds - (time.monotonic() - started)))
 
 
-def ping_job(host: str, interval: float, timeout: float, size: int) -> Iterator[tuple[Reply, Stats]]:
-    addr = _resolve(host)
-    stats = Stats()
-    with Client(timeout=timeout) as client:
-        while True:
-            started = time.monotonic()
-            reply = client.probe(addr, size=size)
-            stats = stats.add(reply)
-            yield reply, stats
-            _pause(started, interval)
-
-
-def multi_job(names: tuple[str, ...], timeout: float, size: int) -> Iterator[tuple[tuple[str, Stats], ...]]:
+def ping_job(
+    names: tuple[str, ...], interval: float, timeout: float, size: int
+) -> Iterator[tuple[tuple[str, str, Reply, Stats], ...]]:
+    """One round per interval, every host probed at once: a dead host costs the round one timeout, not one each."""
     addrs = [_resolve(host) for host in names]
     stats = [Stats() for _ in names]
-    with Client(timeout=timeout) as client:
+    with ExitStack() as stack:
+        clients = [stack.enter_context(Client(timeout=timeout)) for _ in names]
+        pool = stack.enter_context(ThreadPoolExecutor(min(len(names), MAX_WORKERS)))
         while True:
             started = time.monotonic()
-            stats = [s.add(client.probe(addr, size=size)) for addr, s in zip(addrs, stats, strict=True)]
-            yield tuple(zip(names, stats, strict=True))
-            _pause(started, ROUND_S)
+            replies = list(pool.map(lambda c, addr: c.probe(addr, size=size), clients, addrs))
+            stats = [s.add(r) for s, r in zip(stats, replies, strict=True)]
+            yield tuple(zip(names, addrs, replies, stats, strict=True))
+            _pause(started, interval)
 
 
 def trace_job(host: str, timeout: float, size: int, max_hops: int, probes: int, names: bool) -> Iterator[Hop]:
@@ -70,22 +68,44 @@ def trace_job(host: str, timeout: float, size: int, max_hops: int, probes: int, 
                 return
 
 
-def mtr_job(host: str, timeout: float, size: int, max_hops: int) -> Iterator[tuple[tuple[int, str, Stats], ...]]:
-    """One probe per yield: `cancel` stops it after the hop being probed."""
+MtrRow = tuple[int, str, str, Stats]  # ttl, address ("*" while silent), hostname ("" if unknown), stats
+
+
+def _hostname(lookup: Future[str | None] | None) -> str:
+    return (lookup.result() or "") if lookup is not None and lookup.done() else ""
+
+
+def mtr_job(
+    host: str, timeout: float, size: int, max_hops: int, names: bool
+) -> Iterator[tuple[str, tuple[MtrRow, ...]]]:
+    """The target address and the hops so far, one probe per yield: `cancel` stops it after the hop being probed.
+    Reverse lookups run beside the probes, once per address; a name shows up once its lookup ends."""
     addr = _resolve(host)
     stats: dict[int, Stats] = {}
-    names: dict[int, str] = {}
+    addrs: dict[int, str] = {}
+    lookups: dict[str, Future[str | None]] = {}
     end: int | None = None  # TTL where the target answered; deeper hops of a failed pass are noise
-    with Client(timeout=timeout) as client:
-        while True:
-            started = time.monotonic()
-            for ttl in range(1, (end or max_hops) + 1):
-                reply = client.probe(addr, ttl=ttl, size=size)
-                stats[ttl] = stats.get(ttl, Stats()).add(reply)
-                names[ttl] = reply.addr or names.get(ttl, "*")
-                if reply.ok:
-                    end = ttl
-                yield tuple((t, names[t], stats[t]) for t in sorted(stats) if end is None or t <= end)
-                if reply.ok or reply.type == DEST_UNREACHABLE:
-                    break
-            _pause(started, ROUND_S)
+    dns = ThreadPoolExecutor(DNS_WORKERS)
+    try:
+        with Client(timeout=timeout) as client:
+            while True:
+                started = time.monotonic()
+                for ttl in range(1, (end or max_hops) + 1):
+                    reply = client.probe(addr, ttl=ttl, size=size)
+                    stats[ttl] = stats.get(ttl, Stats()).add(reply)
+                    addrs[ttl] = reply.addr or addrs.get(ttl, "*")
+                    if names and reply.addr is not None and reply.addr not in lookups:
+                        lookups[reply.addr] = dns.submit(reverse_dns, reply.addr)
+                    if reply.ok:
+                        end = ttl
+                    rows = (
+                        (t, addrs[t], _hostname(lookups.get(addrs[t])), stats[t])
+                        for t in sorted(stats)
+                        if end is None or t <= end
+                    )
+                    yield addr, tuple(rows)
+                    if reply.ok or reply.type == DEST_UNREACHABLE:
+                        break
+                _pause(started, ROUND_S)
+    finally:
+        dns.shutdown(wait=False, cancel_futures=True)  # a slow lookup must not hold up Stop

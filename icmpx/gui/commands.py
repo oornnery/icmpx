@@ -1,74 +1,149 @@
-"""Pages, keyboard shortcuts and the Ctrl+K command palette, from one table.
+"""Keyboard shortcuts, the menu bar and the Ctrl+K command palette, from the same items.
 
-Shortcuts are plain keys: ardor leaves a key without Ctrl/Alt/Meta to a focused field or an open dialog, so they
-never fire while typing. Ctrl+K (Cmd+K) is the palette's own key in ardor.
+Shortcuts without Ctrl are plain keys: ardor leaves them to a focused field or an open dialog, so they never fire
+while typing. Ctrl+K (Cmd+K) is the palette's own key in ardor.
 """
 
+from dataclasses import replace
 from functools import partial
 
-from ardor import CommandPalette, MenuItem, MenuLabel, current_page
+from ardor import (
+    CommandPalette,
+    Menubar,
+    MenubarMenu,
+    MenuCheck,
+    MenuItem,
+    MenuLabel,
+    MenuRadio,
+    MenuSeparator,
+    MenuSub,
+)
 
-from .state import JOBS, Icmp
+from .state import CHARTS, MAX_SESSIONS, THEMES, TOOLS, Icmp
 
-# page: (title, icon, key)
-NAV = {
-    "ping": ("Ping", "activity", "1"),
-    "multi": ("Multi-ping", "radar", "2"),
-    "trace": ("Traceroute", "route", "3"),
-    "mtr": ("MTR", "waypoints", "4"),
-    "settings": ("Settings", "settings", ","),
-}
 PALETTE_KEY = "ctrl+k"
 TOGGLE_KEY = "s"
+NEW_KEY = "n"
+SETTINGS_KEY = ","
 SIDEBAR_KEY = "ctrl+b"
-KEYS = {key: partial(Icmp.go, page=page) for page, (_, _, key) in NAV.items()} | {
-    TOGGLE_KEY: Icmp.toggle_current,
+CLOSE_KEY = "ctrl+w"
+QUIT_KEY = "ctrl+q"
+KEYS = {str(n): partial(Icmp.jump, index=n - 1) for n in range(1, MAX_SESSIONS + 1)} | {
+    TOGGLE_KEY: Icmp.toggle,
+    NEW_KEY: Icmp.open_like_current,
+    SETTINGS_KEY: partial(Icmp.go, page="settings"),
     SIDEBAR_KEY: Icmp.toggle_sidebar,
+    CLOSE_KEY: Icmp.close,
+    QUIT_KEY: Icmp.quit,
 }
+
+Entry = MenuItem | MenuSeparator | MenuSub | MenuCheck | MenuRadio
+
+
+def _show(key: str) -> str:
+    return key.title()  # "ctrl+w" -> "Ctrl+W"
+
+
 SHORTCUTS = {
-    "Commands": [
-        (PALETTE_KEY, "Open the command palette"),
-        (TOGGLE_KEY, "Start or stop the current tool"),
-        (SIDEBAR_KEY, "Collapse or expand the sidebar"),
+    "Sessions": [
+        (f"1 ... {MAX_SESSIONS}", "Go to a tab of the current tool"),
+        (NEW_KEY, "New session of the current tool"),
+        (TOGGLE_KEY, "Start or stop the current session"),
+        (CLOSE_KEY, "Close the current session"),
     ],
-    "Go to": [(key, title) for title, _, key in NAV.values()],
+    "App": [
+        (PALETTE_KEY, "Open the command palette"),
+        (SETTINGS_KEY, "Settings"),
+        (SIDEBAR_KEY, "Collapse or expand the sidebar"),
+        (QUIT_KEY, "Quit"),
+    ],
 }
 
 
-def _tool_item(s: Icmp, job: str, page: str) -> MenuItem:
-    title, icon, _ = NAV[job]
-    running = getattr(s, f"{job}_running")
-    return MenuItem(
-        f"{'Stop' if running else 'Start'} {title}",
-        Icmp.toggle,
-        value=job,
-        icon="square" if running else icon,
-        shortcut=TOGGLE_KEY if job == page else None,
-        key=f"toggle-{job}",
-    )
+def _go(s: Icmp) -> list[MenuItem]:
+    """The pages, then every open session."""
+    pages = [MenuItem(title, to=tool, icon=icon, key=f"page-{tool}") for tool, (title, icon, _) in TOOLS.items()]
+    sessions = [MenuItem(x.label, Icmp.show, value=x.id, icon=TOOLS[x.tool][1], key=f"go-{x.id}") for x in s.sessions]
+    return pages + sessions
+
+
+def _session_items(s: Icmp) -> tuple[list[Entry], list[Entry]]:
+    """File and Tools entries for the session on screen; none when no session is."""
+    x = s.session()
+    if x is None:
+        return [], []
+    file: list[Entry] = []
+    if x.rows:
+        file.append(MenuItem("Export results as CSV", Icmp.export_csv, icon="download", key="export"))
+        if x.tool in CHARTS:
+            file.append(MenuItem("Save chart as PNG", Icmp.save_chart, icon="image-down", key="chart"))
+    file.append(MenuItem("Close session", Icmp.close, icon="x", shortcut=_show(CLOSE_KEY), key="close"))
+    tools: list[Entry] = [
+        MenuItem(
+            "Stop" if x.running else "Start",
+            Icmp.toggle,
+            icon="square" if x.running else "play",
+            shortcut=_show(TOGGLE_KEY),
+            key="toggle",
+        ),
+        MenuItem("Clear results", Icmp.clear, icon="eraser", key="clear"),
+        MenuItem(f"New {x.title} session", Icmp.open_like_current, icon="plus", shortcut=_show(NEW_KEY), key="again"),
+    ]
+    return file, tools
+
+
+def menus(s: Icmp) -> dict[str, list[Entry]]:
+    """The command table: the menu bar shows it as is, the palette flattened."""
+    file, tools = _session_items(s)
+    new = [MenuItem(t, Icmp.open, value=tool, icon=i, key=f"new-{tool}") for tool, (t, i, _) in TOOLS.items()]
+    return {
+        "File": [
+            MenuSub("New", new, icon="plus"),
+            *([MenuSeparator(), *file] if file else []),
+            MenuSeparator(),
+            MenuItem("Quit", Icmp.quit, icon="log-out", shortcut=_show(QUIT_KEY), destructive=True, key="quit"),
+        ],
+        "View": [
+            MenuRadio(s.theme, [(mode, mode.title()) for mode in THEMES], Icmp.set_mode),
+            MenuSeparator(),
+            MenuCheck("Collapsed sidebar", s.collapsed, Icmp.set_sidebar, icon="panel-left"),
+            MenuItem("Settings", to="settings", icon="settings", shortcut=_show(SETTINGS_KEY), key="settings"),
+        ],
+        **({"Tools": tools} if tools else {}),
+        "Help": [MenuItem("Keyboard shortcuts", Icmp.show_help, icon="keyboard", key="help")],
+    }
+
+
+def menu_bar(s: Icmp) -> Menubar:
+    return Menubar(*(MenubarMenu(name, items) for name, items in menus(s).items()), label="Menu", key="menubar")
+
+
+def _flat(entry: Entry) -> list[MenuItem]:
+    """A menu entry as palette items: a submenu's items, a toggle or a choice as plain commands."""
+    match entry:
+        case MenuItem():
+            return [entry]
+        case MenuSub():
+            return [
+                replace(item, text=f"{entry.text} {item.text}") for item in entry.items if isinstance(item, MenuItem)
+            ]
+        case MenuCheck():
+            verb = "Expand" if entry.checked else "Collapse"
+            return [
+                MenuItem(f"{verb} sidebar", entry.on_change, value=not entry.checked, icon=entry.icon, key="sidebar")
+            ]
+        case MenuRadio():
+            return [
+                MenuItem(f"{label} theme", entry.on_change, value=value, icon="sun-moon", key=f"theme-{value}")
+                for value, label in entry.options
+                if value != entry.value
+            ]
+        case _:
+            return []
 
 
 def palette(s: Icmp):
-    page = current_page()
-    dark = s.theme == "dark"
-    yield CommandPalette(
-        open=Icmp.palette,
-        placeholder="Type a command or a page...",
-        key="palette",
-        items=[
-            MenuLabel("Go to"),
-            *(MenuItem(title, to=name, icon=icon, shortcut=key) for name, (title, icon, key) in NAV.items()),
-            MenuLabel("Tools"),
-            *(_tool_item(s, job, page) for job in JOBS),
-            MenuLabel("Actions"),
-            MenuItem("Clear results", Icmp.clear, icon="eraser", disabled=page not in JOBS, key="clear"),
-            MenuItem(
-                "Expand sidebar" if s.collapsed else "Collapse sidebar",
-                Icmp.toggle_sidebar,
-                icon="panel-left",
-                shortcut=SIDEBAR_KEY,
-                key="sidebar",
-            ),
-            MenuItem("Light theme" if dark else "Dark theme", Icmp.toggle_theme, icon="sun-moon", key="theme"),
-        ],
-    )
+    items: list[MenuItem | MenuLabel] = [MenuLabel("Go to"), *_go(s)]
+    for name, entries in menus(s).items():
+        items += [MenuLabel(name), *(item for entry in entries for item in _flat(entry))]
+    yield CommandPalette(open=Icmp.palette, placeholder="Type a command or a session...", key="palette", items=items)
