@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from icmpx import Client, Hop, Reply, Stats
-from icmpx._client import build_echo, checksum, parse_reply
+from icmpx._client import build_echo, checksum, parse_reply, resolve
 
 ADDR, IDENT, SEQ = "10.0.0.1", 0x1234, 7
 
@@ -180,3 +180,8 @@ def test_stats() -> None:
 
 def test_hop_formats_timeouts_as_stars() -> None:
     assert str(Hop(2, (Reply("10.0.0.1", 1), Reply("10.0.0.1", 2)))) == " 2  *  *  *"
+
+
+def test_a_malformed_host_name_fails_as_unresolvable() -> None:
+    with pytest.raises(socket.gaierror, match="not a valid host name"):
+        resolve("x..y")

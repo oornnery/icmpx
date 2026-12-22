@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- A malformed host name (`x..y`) is reported as a host that cannot be resolved, in the CLI and the terminal UI.
+
 ## [0.2.3] - 2026-12-22
 
 ### Added

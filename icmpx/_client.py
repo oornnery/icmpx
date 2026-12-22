@@ -57,7 +57,10 @@ _idents = itertools.count(secrets.randbits(16))
 
 def resolve(host: str) -> str:
     """The IPv4 address of `host`. Raises `socket.gaierror` when it has none."""
-    return str(socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0])
+    try:
+        return str(socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0])
+    except UnicodeError as exc:  # getaddrinfo's IDNA step: an empty label ("x..y") or one over 63 characters
+        raise socket.gaierror(socket.EAI_NONAME, f"{host!r} is not a valid host name") from exc
 
 
 def reverse_dns(addr: str) -> str | None:
