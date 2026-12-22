@@ -1,0 +1,18 @@
+<!-- Windows installer (WiX 5): per user, no admin. Build: wix build packaging/icmpx.wxs -d Version=X.Y.Z
+     -d Source=dist\icmpx -o icmpx.msi -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="icmpx" Manufacturer="oornnery" Version="$(Version)" Scope="perUser"
+           UpgradeCode="1AC6EFF4-24F3-4E59-AB7A-439F6AEABA9C">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of icmpx is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="icmpx">
+        <Files Include="$(Source)\**" />
+      </Directory>
+    </StandardDirectory>
+    <Component Id="StartMenu" Directory="ProgramMenuFolder">
+      <Shortcut Id="GuiShortcut" Name="icmpx" Target="[INSTALLFOLDER]icmpx-gui.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKCU" Key="Software\icmpx" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

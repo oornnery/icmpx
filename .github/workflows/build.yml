@@ -1,0 +1,80 @@
+name: build
+
+# Standalone builds: AppImage and a portable folder for Linux, an .msi and a portable folder for Windows.
+# A tag attaches them to its GitHub release; a pull request that touches the packaging only builds them.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/build.yml"]
+
+env:
+  UV_PYTHON: "3.14"
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked --extra desktop
+      - run: uv run --with pyinstaller pyinstaller --noconfirm packaging/icmpx.spec
+      - name: Smoke test
+        run: |
+          sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+          dist/icmpx/icmpx ping 127.0.0.1 -c 1
+      - name: Portable archive
+        run: tar -C dist -czf "icmpx-$(uv version --short)-linux-x86_64.tar.gz" icmpx
+      - name: AppImage
+        run: |
+          mkdir -p AppDir/usr/lib
+          cp -r dist/icmpx AppDir/usr/lib/icmpx
+          cp packaging/AppRun packaging/icmpx.desktop packaging/icmpx.svg AppDir/
+          curl -fsSLo appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir "icmpx-$(uv version --short)-x86_64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            icmpx-*.tar.gz
+            icmpx-*.AppImage
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked --extra desktop
+      - run: uv run --with pyinstaller pyinstaller --noconfirm packaging/icmpx.spec
+      - name: Smoke test
+        run: dist/icmpx/icmpx.exe ping 127.0.0.1 -c 1
+      - name: Portable archive
+        run: 7z a "icmpx-$(uv version --short)-windows-x86_64.zip" ./dist/icmpx
+      - name: Installer
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix build packaging/icmpx.wxs -d "Version=$(uv version --short)" -d 'Source=dist\icmpx' -o "icmpx-$(uv version --short)-x86_64.msi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            icmpx-*.zip
+            icmpx-*.msi
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes icmpx-*

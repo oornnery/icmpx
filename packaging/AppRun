@@ -1,0 +1,5 @@
+#!/bin/sh
+# AppImage entry: no arguments opens the desktop UI; with arguments it is the `icmpx` command line.
+here="$(dirname "$(readlink -f "$0")")"
+[ "$#" -eq 0 ] && exec "$here/usr/lib/icmpx/icmpx-gui"
+exec "$here/usr/lib/icmpx/icmpx" "$@"
