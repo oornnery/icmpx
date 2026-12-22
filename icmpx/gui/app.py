@@ -1,5 +1,5 @@
-"""The frame: one row on top (sidebar toggle, menus, commands, look), the sidebar of saved and recent runs, one
-workspace of tabs, a quiet status bar."""
+"""The frame: the menus on top, the sidebar of saved and recent runs on the window's background, and beside it one
+rounded panel with its header (sidebar toggle, commands, status, look) over the workspace of tabs."""
 
 from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version
@@ -8,17 +8,17 @@ from typing import cast
 from ardor import (
     App,
     Appearance,
-    Button,
+    Badge,
     Column,
     Dialog,
+    Header,
+    Page,
     Popover,
     Row,
     SearchButton,
     Shortcuts,
     SidebarTrigger,
     Spacer,
-    StatusBar,
-    Text,
     ThemeMode,
     ThemeToggle,
     Workspace,
@@ -42,15 +42,42 @@ JOB_THREADS = MAX_SESSIONS + 4
 CSS = [
     ".ui-menubar { border: 0; box-shadow: none; background: transparent; }",
     ".ui-ws-doc .ui-empty { border: 0; }",
-    ".top-row .ui-theme-toggle { width: 2rem; height: 2rem; }",
-    ".top-row .ui-search-button { flex: 0 1 14rem; width: auto; min-width: 0; }",
+    # the sidebar sits on the window's background and the content is a rounded panel beside it
+    """
+    body { background: var(--sidebar); }
+    .ui-menubar { align-self: flex-start; margin: 0.25rem 0.5rem; }
+    .ui-sidebar { border-right: 0; background: transparent; }
+    .ui-sidebar + .ui-page {
+        margin: 0 0.5rem 0.5rem 0; border: 1px solid var(--border); border-radius: calc(var(--radius) + 4px);
+        background: var(--background); overflow: hidden;
+    }
+    .ui-page > .ui-header { container-type: inline-size; padding: 0 0.5rem; }
+    .ui-page > .ui-workspace { flex-shrink: 1; }
+    .ui-header .ui-theme-toggle { width: 2rem; height: 2rem; }
+    .ui-header .ui-search-button { flex: 0 1 14rem; width: auto; min-width: 0; }
+    @container (max-width: 30rem) {
+        .ui-header .ui-search-button { flex: none; justify-content: center; width: 2rem; padding: 0; }
+        .ui-header .ui-search-button-text { position: absolute; clip-path: inset(50%); }  /* still read aloud */
+        .ui-header .ui-search-button-text + * { display: none; }
+    }
+    """,
+    # saved and recent rows line up with the sidebar's other rows
+    ".ui-sidebar .ui-item { gap: 0.5rem; padding: 0.375rem 0.5rem; }",
+    # the header's line is the only one above a tab: the strip has no fill, line or dividers of its own
+    ".ui-ws-tabbar { border-bottom: 0; background: transparent; }",
+    ".ui-ws-tab:not(.ghost) { border-right: 0; }",
+    # the + stays in sight when the tabs scroll under it
+    """
+    .ui-ws-new { position: sticky; right: 0.25rem; z-index: 1; box-shadow: 0 0 0 0.25rem var(--background); }
+    .ui-ws-new:not(:hover) { background: var(--background); }
+    """,
     # a pane is as narrow as its split makes it, whatever the window: the request bar follows the pane's own width.
     # The tool buttons keep their name for screen readers (aria-label) when only the icon is left.
     """
-    .ui-ws-doc, .ui-statusbar { container-type: inline-size; }
+    .ui-ws-doc { container-type: inline-size; }
     .request-bar > * { flex-shrink: 0; }
     .strip { row-gap: 0.25rem; }
-    .strip > *, .hints > *, .ui-statusbar > * { white-space: nowrap; }
+    .strip > *, .hints > * { white-space: nowrap; }
     @container (max-width: 44rem) {
         .request-bar { flex-wrap: wrap; }
         .request-bar > .target { order: -2; flex: 1 0 calc(100% - 3rem); }
@@ -63,7 +90,8 @@ CSS = [
     }
     @container (max-width: 20rem) {
         .request-bar > .run { flex: 1 0 100%; }
-        .ui-statusbar > .version { display: none; }
+        .request-bar .ui-toggle, .request-bar .ui-button { min-width: 0; padding-inline: 0.375rem; }
+        .hints > * { white-space: normal; }
     }
     @media (max-width: 36rem) {
         .ui-sidebar:not(.collapsed) { width: 12rem; }
@@ -79,29 +107,30 @@ CSS = [
 
 def shell(s: Icmp):
     with Column(gap=0, grow=True):
-        yield top_row(s)
+        yield menu_bar(s)
         with Row(gap=0, grow=True, align="stretch"):
             yield sidebar(s)
-            with Column(gap=0, grow=True):
+            with Page(pad=0, gap=0):
+                yield header(s)
                 yield workspace(s)
-                yield status_bar(s)
     yield palette(s)
     yield settings_dialog(s)
     with Dialog(open=Icmp.help, title="Keyboard shortcuts", description="Plain keys do nothing while typing."):
         yield Shortcuts(SHORTCUTS)
 
 
-def top_row(s: Icmp) -> Row:
-    return Row(
+def header(s: Icmp) -> Header:
+    return Header(
         SidebarTrigger(
             s.collapsed,
             on_change=Icmp.set_sidebar,
             label=f"Collapse or expand the sidebar ({show_key(SIDEBAR_KEY)})",
             key="sidebar-trigger",
         ),
-        menu_bar(s),
         Spacer(),
         SearchButton("Commands...", on_click=Icmp.show_palette, shortcut=PALETTE_KEY, key="commands"),
+        status(s),
+        ThemeToggle(on_change=Icmp.set_mode, key="theme-toggle"),
         # ardor applies the colors for as long as the panel is in the tree, open or not
         Popover(
             Appearance(replace(s.look, mode=s.theme), on_change=Icmp.set_look, key="look"),
@@ -112,12 +141,16 @@ def top_row(s: Icmp) -> Row:
             tooltip="Colors",
             key="colors",
         ),
-        ThemeToggle(on_change=Icmp.set_mode, key="theme-toggle"),
-        gap=1,
-        align="center",
-        css={"padding": "0.25rem 0.5rem"},
-        cls="top-row",
     )
+
+
+def status(s: Icmp) -> Badge:
+    """What runs now; when nothing can, why. The tooltip names the kind of socket in use."""
+    running = sum(x.running for x in s.sessions)
+    text, dot = f"{running} running" if running else "Idle", "success" if running else "default"
+    if s.socket_mode == jobs.NO_PERMISSION:
+        text, dot = s.socket_mode, "destructive"
+    return Badge(text, tone="outline", dot=dot, tooltip=f"ICMP: {s.socket_mode}", key="running")
 
 
 def workspace(s: Icmp) -> Workspace:
@@ -135,18 +168,6 @@ def workspace(s: Icmp) -> Workspace:
         variant="flush",
         key="tabs",
         grow=True,
-    )
-
-
-def status_bar(s: Icmp) -> StatusBar:
-    running = sum(x.running for x in s.sessions)
-    return StatusBar(
-        Text(f"{running} running" if running else "Idle", size="sm", muted=True, key="running"),
-        Spacer(),
-        Text(f"ICMP: {s.socket_mode}", size="sm", muted=True),
-        Text(f"icmpx {s.version}", size="sm", muted=True, cls="version"),
-        Button(icon="settings", on_click=Icmp.show_settings, variant="ghost", size="sm", tooltip="Settings (,)"),
-        key="status",
     )
 
 

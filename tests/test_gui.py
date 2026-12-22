@@ -757,6 +757,16 @@ def test_the_trigger_collapses_the_sidebar_and_back(tester: Tester[gui.Icmp]) ->
     assert not tester.state.collapsed
 
 
+@pytest.mark.parametrize(
+    ("mode", "text", "dot"),
+    [("ping socket", "Idle", "default"), (jobs.NO_PERMISSION, jobs.NO_PERMISSION, "destructive")],
+)
+def test_the_status_says_when_nothing_can_run(monkeypatch: pytest.MonkeyPatch, mode: str, text: str, dot: str) -> None:
+    monkeypatch.setattr(jobs, "socket_mode", lambda: mode)
+    status = Tester(gui.build_app()).find("running").props
+    assert (status["text"], status["dot"], status["tooltip"]) == (text, dot, f"ICMP: {mode}")
+
+
 def test_the_commands_button_opens_the_palette(tester: Tester[gui.Icmp]) -> None:
     assert tester.find("commands").props["shortcut"] == "ctrl+k"
     tester.click("commands")

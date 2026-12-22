@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.6] - 2026-12-22
+
+### Changed
+
+- Desktop UI: a new frame. The menus are alone on the top row, the sidebar sits on the window's background with the
+  version under the name, and the tabs are in one rounded panel. The panel's header has the sidebar button, Commands,
+  what is running, the light/dark toggle and Colors; the status bar is gone, and the kind of ICMP socket in use is the
+  tooltip of the running status.
+
 ## [0.2.5] - 2026-12-22
 
 ### Changed

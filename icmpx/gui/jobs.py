@@ -18,6 +18,7 @@ from icmpx._models import DEST_UNREACHABLE
 ROUND_S = 1.0  # pause between MTR passes
 MAX_WORKERS = 32  # threads probing one ping round; each host keeps its own Client
 DNS_WORKERS = 4  # reverse lookups of one MTR session
+NO_PERMISSION = "no ICMP permission"
 
 
 def _resolve(host: str) -> str:
@@ -30,7 +31,7 @@ def _resolve(host: str) -> str:
 
 
 def socket_mode() -> str:
-    """How this process can send ICMP, for the status bar: the same order Client tries."""
+    """How this process can send ICMP, for the header's status: the same order Client tries."""
     if sys.platform == "win32":
         return "Windows ICMP API"
     for kind, name in ((socket.SOCK_DGRAM, "ping socket"), (socket.SOCK_RAW, "raw socket")):
@@ -39,7 +40,7 @@ def socket_mode() -> str:
         except OSError:
             continue
         return name
-    return "no ICMP permission"
+    return NO_PERMISSION
 
 
 def describe(exc: Exception) -> str:
