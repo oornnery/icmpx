@@ -27,6 +27,7 @@ jobs:
         run: tar -C dist -czf "icmpx-$(uv version --short)-linux-x86_64.tar.gz" icmpx
       - name: AppImage
         run: |
+          sudo apt-get install -y --no-install-recommends desktop-file-utils
           mkdir -p AppDir/usr/lib
           cp -r dist/icmpx AppDir/usr/lib/icmpx
           cp packaging/AppRun packaging/icmpx.desktop packaging/icmpx.svg AppDir/
