@@ -113,23 +113,21 @@ in a terminal, keeps the trend of the latest ones under them. `ctrl+c` stops ear
 
 A ping:
 
-```console
-$ icmpx ping 1.1.1.1 -c 3
-1.1.1.1 seq=1 ttl=53 rtt=3.71 ms
-1.1.1.1 seq=2 ttl=53 rtt=4.68 ms
-1.1.1.1 seq=3 ttl=53 rtt=3.61 ms
-Trend  ▇█▇
-3 sent, 3 received, 0% loss, min/avg/max/stdev = 3.61/4.00/4.68/0.48 ms
-```
+![icmpx ping: a line per reply and the trend under them](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/cli-ping.svg)
 
-A trace sent to a pipe:
+A trace:
+
+![The icmpx trace table below the prompt](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/cli-trace.svg)
+
+The same trace sent to a pipe:
 
 ```console
 $ icmpx trace www.example.com | cat
  1  192.0.2.1 (gateway.example.net)  2.21 ms  1.29 ms  1.21 ms
  2  *  *  *  *
- 3  198.51.100.17 (core1.example.net)  2.96 ms  3.01 ms  3.29 ms
- 4  203.0.113.10 (www.example.com)  4.06 ms  4.03 ms  4.13 ms
+ 3  198.51.100.5  2.96 ms  3.01 ms  3.29 ms
+ 4  198.51.100.17 (core1.example.net)  4.40 ms  *  4.62 ms
+ 5  203.0.113.10 (www.example.com)  4.06 ms  4.03 ms  4.13 ms
 ```
 
 An MTR while it runs:
