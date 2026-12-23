@@ -402,7 +402,7 @@ def test_the_plus_stays_whole_when_the_tabs_scroll(look: str) -> None:
 
 @pytest.mark.parametrize(
     ("height", "looks", "above"),
-    [(32, (), "┐"), (31, (), "icmpx"), (24, (), "File"), (34, (("tabs", "line"),), "icmpx")],
+    [(32, (), "┐"), (31, (), "icmpx"), (24, (), "File"), (33, (("tabs", "line"),), "icmpx")],
 )
 def test_the_tabs_are_a_box_unless_the_terminal_is_short_or_another_look_is_kept(
     height: int, looks: tuple[tuple[str, str], ...], above: str
@@ -412,6 +412,19 @@ def test_the_tabs_are_a_box_unless_the_terminal_is_short_or_another_look_is_kept
     row = next(i for i, line in enumerate(lines) if "[+]" in line)
 
     assert above in lines[row - 1]
+
+
+@pytest.mark.parametrize(("height", "roomy"), [(34, True), (33, False)])
+def test_a_tall_terminal_gives_the_header_blank_rows_and_a_margin(height: int, roomy: bool) -> None:
+    t = Tester(app.make(State()), (120, height), cmds=True)
+    lines = t.screen().splitlines()
+
+    row = next(i for i, line in enumerate(lines) if "icmpx" in line)
+
+    assert (not lines[row - 1].strip() and not lines[row + 1].strip()) is roomy
+    assert lines[row + 1 + roomy].startswith(" ┌" if roomy else "┌")
+    assert "New tab" in t.screen()  # the margin does not hide the sidebar of a terminal just wide enough for it
+    assert lines[-1].strip()  # the footer is still on the last row
 
 
 def test_closing_the_last_tab_leaves_a_fresh_ping() -> None:

@@ -11,6 +11,7 @@ from tuitela import (
     AppKeys,
     Box,
     Clickable,
+    Col,
     Header,
     Help,
     Key,
@@ -45,7 +46,7 @@ from .update import (
     themed,
     toggle_side,
 )
-from .view import save_report, view
+from .view import BOX_ROWS, save_report, view
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -81,6 +82,9 @@ MENUS = (
 )  # fmt: skip
 MENU_WIDTH = sum(len(label) + 2 for label, _ in MENUS)
 SEARCHES = (f" ⌕ Commands…{PALETTE_KEY:>12} ", f" ⌕ {PALETTE_KEY} ", " ⌕ ")  # the widest that fits is drawn
+MARGIN = 1  # columns at each side of a screen with room to spare
+ROOMY_ROWS = 2  # blank rows of that screen: above the header and under it
+ROOMY_HEIGHT = SHORT_HEIGHT + BOX_ROWS + ROOMY_ROWS  # rows from which the frame of the tabs and the blank rows fit
 HEADER_GAPS = 8  # columns the header leaves at its ends and between its parts
 
 update = Update()  # every key is a ctrl or alt chord, esc or a function key: none of them is text a field would take
@@ -182,13 +186,26 @@ def header(m: State, width: int) -> Box:
 
 
 def screen(m: State) -> Any:
+    if m.height < ROOMY_HEIGHT:
+        yield from _screen(m)
+        return
+    # the sidebar follows the terminal's own width
+    page = m.set(side=m.side_open, width=m.width - MARGIN * 2, height=m.height - ROOMY_ROWS)
+    yield Box(Col(*_screen(page, roomy=True), grow=1), padding=(0, MARGIN), grow=1)
+
+
+def _screen(m: State, roomy: bool = False) -> Any:
     if m.menu is not None:
         menu = Menu(m.menu, on_pick=picked, key="menu", width=MENU_WIDTH)
         if m.height < SHORT_HEIGHT:
             yield Row(menu, header(m, m.width - MENU_WIDTH))
         else:
             yield menu
+            if roomy:
+                yield Text("")
             yield header(m, m.width)
+            if roomy:
+                yield Text("")
     yield from view(m)
 
 

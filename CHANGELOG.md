@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Terminal UI: a margin at the sides and blank rows around the header, from 34 rows up.
+
 ## [0.2.9] - 2026-12-23
 
 ### Added
