@@ -44,6 +44,18 @@ Requer Python 3.11 ou mais novo.
 
 ### Sem Python
 
+No Windows, pelo winget:
+
+```powershell
+winget install oornnery.icmpx
+```
+
+No Arch Linux, pelo AUR (`icmpx` é a interface de terminal e a linha de comando; `icmpx-gui`, a interface desktop):
+
+```bash
+yay -S icmpx-bin
+```
+
 A [última release](https://github.com/oornnery/icmpx/releases/latest) tem versões de 64 bits com tudo dentro,
 inclusive a interface desktop:
 

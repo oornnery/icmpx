@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Python 3.15, tested on Linux and Windows.
+- AUR package `icmpx-bin` and winget package `oornnery.icmpx`, from the files of the GitHub release.
 
 ### Documentation
 

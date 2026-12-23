@@ -1,0 +1,41 @@
+# Maintainer: oornnery <https://github.com/oornnery>
+# Installs the portable folder of the GitHub release; nothing is built here.
+pkgname=icmpx-bin
+pkgver=0.2.10
+pkgrel=1
+pkgdesc='ICMP ping, traceroute and MTR: command line, terminal and desktop UI'
+arch=('x86_64')
+url='https://github.com/oornnery/icmpx'
+license=('MIT')
+depends=('fontconfig' 'hicolor-icon-theme' 'libdrm' 'libglvnd' 'libpulse' 'libxkbcommon-x11'
+         'wayland' 'xcb-util-cursor' 'xcb-util-keysyms' 'xcb-util-wm' 'zlib')
+provides=('icmpx')
+conflicts=('icmpx')
+options=('!strip' '!debug')
+_raw="https://raw.githubusercontent.com/oornnery/icmpx/v${pkgver}"
+source=(
+  "${url}/releases/download/v${pkgver}/icmpx-${pkgver}-linux-x86_64.tar.gz"
+  "icmpx-${pkgver}.desktop::${_raw}/packaging/icmpx.desktop"
+  "icmpx-${pkgver}.svg::${_raw}/packaging/icmpx.svg"
+  "LICENSE-${pkgver}::${_raw}/LICENSE"
+)
+sha256sums=(
+  'd1c4acce307cc32c968c91bb4824a0a72561cc06d8d4d25bf922966ed6dd9bbc'
+  '7cce24a5fd829f135ca552f66ecb4b07b7d9c4d54656d2d5495f8447c2a77140'
+  '252c66d3a6cc0c96e40a9e7bc0a5a8361586b747c3c410d1b3bb4b9d0341a426'
+  'dd2c8d37c8b0a2d8818805e0145315f07eda32eb3faaaf200506a6b693a4fd2b'
+)
+
+prepare() {
+  # the file is written for the AppImage, which starts through AppRun
+  sed -i 's/^Exec=AppRun$/Exec=icmpx-gui/' "icmpx-${pkgver}.desktop"
+}
+
+package() {
+  install -d "${pkgdir}/opt" "${pkgdir}/usr/bin"
+  cp -r --no-preserve=ownership icmpx "${pkgdir}/opt/icmpx"
+  ln -s /opt/icmpx/icmpx /opt/icmpx/icmpx-gui "${pkgdir}/usr/bin/"
+  install -Dm644 "icmpx-${pkgver}.desktop" "${pkgdir}/usr/share/applications/icmpx.desktop"
+  install -Dm644 "icmpx-${pkgver}.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/icmpx.svg"
+  install -Dm644 "LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
