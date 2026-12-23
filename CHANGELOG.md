@@ -7,8 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Python 3.15, tested on Linux and Windows.
-- Arch Linux package `icmpx-bin` (`packaging/aur/PKGBUILD`) and winget manifests (`packaging/winget`), from the files of
-  the GitHub release.
+- Arch Linux package `icmpx-bin` (`packaging/aur/PKGBUILD`) and winget package `oornnery.icmpx`, from the files of the
+  GitHub release.
 
 ### Documentation
 
