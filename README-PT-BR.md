@@ -140,30 +140,32 @@ Um MTR enquanto roda:
 Ping, Traceroute e MTR em abas que rodam lado a lado. Cada aba tem uma barra de requisição (ferramenta,
 alvo, suas opções, Start), uma linha de status, um gráfico e uma tabela. O cabeçalho tem o botão da sidebar,
 a paleta de comandos, quantas abas estão rodando e o seletor de tema. A sidebar tem New tab, os alvos fixados,
-as execuções recentes, Settings e Keys. Configurações, tema e histórico ficam guardados entre execuções.
+as execuções recentes, Theme, Look, Settings e Keys; num terminal de 120 colunas por 30 linhas ou mais, ela dobra para ícones.
+Configurações, tema, aparência e histórico ficam guardados entre execuções.
 Feita com [tuitela](https://pypi.org/project/tuitela/).
 
-| Tecla                   | Ação                                                            |
-| ----------------------- | --------------------------------------------------------------- |
-| `enter`                 | inicia, a partir do campo de alvo                               |
-| `ctrl+r`                | inicia ou para a aba aberta                                     |
-| `esc`                   | para a ferramenta em execução; fecha um diálogo                 |
-| `alt+p` `alt+t` `alt+m` | nova aba de Ping, Traceroute ou MTR                             |
-| `ctrl+o`                | troca a ferramenta de uma aba que ainda não rodou               |
-| `alt+w`                 | fecha a aba                                                     |
-| `alt+1`..`9`            | vai para uma aba                                                |
-| `ctrl+pgdn` `ctrl+pgup` | próxima aba ou aba anterior                                     |
-| `ctrl+b`                | sidebar; `enter` abre os resultados de uma execução recente     |
-| `alt+s`                 | fixa ou desafixa o alvo                                         |
-| `alt+h`                 | limpa o histórico                                               |
-| `ctrl+s`                | salva um relatório da última execução (`.txt`, `.csv` e `.svg`) |
-| `ctrl+l`                | limpa os resultados                                             |
-| `f10`                   | barra de menus                                                  |
-| `ctrl+p`                | paleta de comandos                                              |
-| `ctrl+t`                | seletor de tema                                                 |
-| `f1`                    | teclas                                                          |
-| `f2`                    | configurações: os padrões de uma aba nova e a aparência         |
-| `ctrl+q`, `ctrl+c`      | sai                                                             |
+| Tecla                   | Ação                                                                   |
+| ----------------------- | ---------------------------------------------------------------------- |
+| `enter`                 | inicia, a partir do campo de alvo                                      |
+| `ctrl+r`                | inicia ou para a aba aberta                                            |
+| `esc`                   | para a ferramenta em execução; fecha um diálogo                        |
+| `alt+p` `alt+t` `alt+m` | nova aba de Ping, Traceroute ou MTR                                    |
+| `ctrl+o`                | troca a ferramenta de uma aba que ainda não rodou                      |
+| `alt+w`                 | fecha a aba                                                            |
+| `alt+1`..`9`            | vai para uma aba                                                       |
+| `ctrl+pgdn` `ctrl+pgup` | próxima aba ou aba anterior                                            |
+| `ctrl+b`                | abre ou dobra a sidebar; `enter` abre uma execução recente             |
+| `alt+s`                 | fixa ou desafixa o alvo                                                |
+| `alt+h`                 | limpa o histórico                                                      |
+| `ctrl+s`                | salva um relatório da última execução (`.txt`, `.csv` e `.svg`)        |
+| `ctrl+l`                | limpa os resultados                                                    |
+| `f10`                   | barra de menus                                                         |
+| `ctrl+p`                | paleta de comandos                                                     |
+| `ctrl+t`                | seletor de tema                                                        |
+| `f1`                    | teclas                                                                 |
+| `f2`                    | configurações: os padrões de uma aba nova                              |
+| `f3`                    | aparência: tema, bordas, abas, campos, tamanho dos ícones, espaçamento |
+| `ctrl+q`, `ctrl+c`      | sai                                                                    |
 
 ## Interface desktop
 

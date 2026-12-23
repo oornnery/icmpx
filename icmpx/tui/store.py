@@ -210,11 +210,11 @@ def _prefs(data: Any) -> Prefs:
     return Prefs().set(**values, dns=dns if isinstance(dns, bool) else True)
 
 
-def _looks(data: Any) -> tuple[tuple[str, str], ...]:
-    """The kept Look settings whose value tuitela accepts."""
-    options = {key: values for key, _, values in LOOKS}
+def _looks(data: Any) -> tuple[tuple[str, Any], ...]:
+    """The kept Look settings whose value is one of the options."""
+    options = {key: values for key, _, values, _ in LOOKS}
     good = data if isinstance(data, dict) else {}
-    return tuple((key, str(good[key])) for key in KEPT_LOOKS if good.get(key) in options[key])
+    return tuple((key, good[key]) for key in KEPT_LOOKS if good.get(key) in options[key])
 
 
 def _read(file: Path) -> dict[str, Any]:

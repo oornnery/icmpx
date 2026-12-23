@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from tuitela import Field, Text, render
+from tuitela import Field, Text, look, render
 from tuitela.testing import Click, Tester
 
 from icmpx import Reply
@@ -299,7 +299,7 @@ def test_typing_in_the_host_field_does_not_fire_a_shortcut() -> None:
     assert t.dialog is None
 
 
-@pytest.mark.parametrize(("key", "title"), [("f1", "Keys"), ("f2", "Settings"), ("ctrl+p", "Commands"),
+@pytest.mark.parametrize(("key", "title"), [("f1", "Keys"), ("f2", "Settings"), ("f3", "Look"), ("ctrl+p", "Commands"),
                                             ("ctrl+t", "Theme")])  # fmt: skip
 def test_each_dialog_opens_with_its_key_and_esc_gives_the_focus_back(key: str, title: str) -> None:
     t = drive()
@@ -419,10 +419,11 @@ def test_a_tall_terminal_gives_the_header_blank_rows_and_a_margin(height: int, r
     t = Tester(app.make(State()), (120, height), cmds=True)
     lines = t.screen().splitlines()
 
-    row = next(i for i, line in enumerate(lines) if "icmpx" in line)
+    row = next(i for i, line in enumerate(lines) if "⌕" in line)
 
-    assert (not lines[row - 1].strip() and not lines[row + 1].strip()) is roomy
-    assert lines[row + 1 + roomy].startswith(" ┌" if roomy else "┌")
+    assert (not lines[row - 1].strip()) is roomy
+    assert lines[row].startswith(" ┌" if roomy else "┌")
+    assert ("Ping" in lines[row + 2]) is not roomy
     assert "New tab" in t.screen()  # the margin does not hide the sidebar of a terminal just wide enough for it
     assert lines[-1].strip()  # the footer is still on the last row
 
@@ -1056,6 +1057,37 @@ def test_the_header_opens_the_palette_the_themes_and_the_sidebar() -> None:
     assert (t.model.side_open, t.focus) == (False, ("tabs", 0, "host"))
 
 
+def test_a_wide_terminal_folds_the_sidebar_to_icons_that_work() -> None:
+    t = Tester(app.make(State()), (130, 36), cmds=True)
+    assert "ICMPX" in t.screen()
+
+    t.click("toggle-side")
+    assert "New tab" not in t.screen()
+    assert "▀█▄" in t.screen()
+    t.click("rail-alt+m")
+    assert t.model.tool.kind == "mtr"
+    t.click("rail-ctrl+b")
+
+    assert "New tab" in t.screen()
+    assert t.focus == ("history",)
+
+
+@pytest.mark.parametrize("size", [(119, 36), (130, 29)])
+def test_a_small_terminal_hides_the_folded_sidebar(size: tuple[int, int]) -> None:
+    t = Tester(app.make(State(side=False)), size, cmds=True)
+
+    assert "▀█▄" not in t.screen()
+    assert "icmpx" in t.screen()  # the header has the name
+
+
+def test_the_whole_mtr_row_fits_beside_the_chart_with_the_sidebar_folded() -> None:
+    reply = Reply("192.0.2.1", 0, addr="192.0.2.1", rtt=18.25, type=ECHO_REPLY)
+    hop = update.Tally(addr="198.51.100.1", name="core1.example.net", stats=Stats().add(reply))
+    m = one(Mtr(started=1.0, ended=2.0, target="192.0.2.1", hops=(hop,), end=1), side=False)
+
+    assert "stdev" in Tester(app.make(m), (130, 36), cmds=True).screen()
+
+
 def test_the_header_counts_the_running_tabs() -> None:
     tabs = (Ping(running=True, started=1.0), Trace(id=1), Mtr(id=2, running=True, started=1.0))
 
@@ -1064,7 +1096,7 @@ def test_the_header_counts_the_running_tabs() -> None:
 
 
 @pytest.mark.parametrize(("size", "search", "titled"), [
-    ((130, 34), "⌕ Commands…", True), ((80, 24), "⌕ Commands…", True), ((60, 24), "⌕ ctrl+p", False),
+    ((110, 34), "⌕ Commands…", True), ((80, 24), "⌕ Commands…", True), ((60, 24), "⌕ ctrl+p", False),
     ((50, 24), "⌕", False), ((56, 34), "⌕ Commands…", False),
 ])  # fmt: skip
 def test_the_header_fits_the_terminal_and_shares_the_menus_row_on_a_short_one(
@@ -1084,7 +1116,7 @@ def test_the_header_fits_the_terminal_and_shares_the_menus_row_on_a_short_one(
 def test_the_sidebar_opens_a_tab_the_settings_and_the_keys() -> None:
     t = drive(State(side=True))
 
-    for item, title in (("side-f2", "Settings: defaults"), ("side-f1", "previous tab")):
+    for item, title in (("side-f3", "Spacing"), ("side-f2", "Settings: defaults"), ("side-f1", "previous tab")):
         t.click(item)
         assert title in t.screen()
         t.press("esc")
@@ -1271,13 +1303,32 @@ def test_stop_closes_the_client_without_waiting_for_the_next_round(
     assert closed == [[True]]
 
 
-def test_the_look_is_kept_when_the_settings_close(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(update, "look", SimpleNamespace(border="rounded", tabs="pill", input="plain", grid="none"))
+def test_the_look_dialog_changes_the_theme_the_styles_and_the_layout_and_keeps_them(tmp_path: Path) -> None:
+    file = tmp_path / "tui.json"
+    t = Tester(app.make(State(side=False), file), (130, 36), cmds=True)
+    before = (look.theme.name, look.solid)
 
-    m, _ = update.applied(State())  # ty: ignore[not-iterable]  # Cancel: the look still applied as it changed
+    t.press("f3")
+    for row in ("theme", "border", "solid", "tabs", "input", "grid", "spinner", "icons", "space"):
+        t.press("right", "down")
+        assert t.dialog is not None, row
+    t.press("esc")
 
-    assert dict(m.looks) == {"border": "rounded", "tabs": "pill", "input": "plain", "grid": "none"}
-    assert store.dump(m)["looks"]["input"] == "plain"
+    looks = dict(t.model.looks)
+    assert (look.theme.name, look.solid) == (t.model.theme, looks["solid"]) != before
+    assert (look.border, look.tabs, look.spinner) == (looks["border"], looks["tabs"], looks["spinner"])
+    assert (looks["icons"], looks["space"]) == ("small", "compact")
+    screen = t.screen()
+    assert "≡" in screen  # the small icons
+    assert screen.splitlines()[1].strip()  # no blank row under the menu
+    again = store.load(file, State())
+    assert (again.theme, dict(again.looks)) == (t.model.theme, looks)
+
+
+def test_the_color_depth_is_not_kept() -> None:
+    m, _ = update.restyled(State(), SimpleNamespace(key="colors", value="16"))  # ty: ignore[not-iterable]
+
+    assert m.looks == ()
 
 
 @pytest.mark.parametrize(

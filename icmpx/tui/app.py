@@ -12,6 +12,7 @@ from tuitela import (
     Box,
     Clickable,
     Col,
+    Footer,
     Header,
     Help,
     Key,
@@ -20,6 +21,7 @@ from tuitela import (
     Modal,
     Resize,
     Row,
+    Spacer,
     Text,
     Update,
     Viewport,
@@ -27,8 +29,8 @@ from tuitela import (
 )
 
 from . import store
-from .settings import open_settings
-from .state import MAX_TABS, SHORT_HEIGHT, TOOLS, State, opts
+from .settings import open_look, open_settings
+from .state import MAX_TABS, OWN_LOOKS, SHORT_HEIGHT, TOOLS, State, opts
 from .update import (
     clear,
     clear_history,
@@ -46,12 +48,13 @@ from .update import (
     themed,
     toggle_side,
 )
-from .view import BOX_ROWS, save_report, view
+from .view import BOX_ROWS, RAIL_WIDTH, SIDE_WIDTH, footer, rail, save_report, sidebar, tabs, view
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 THEME_KEY = "ctrl+t"
+LOOK_KEY = "f3"
 PALETTE_KEY = "ctrl+p"
 HELP_KEY = "?"  # the library's help; text inside a field, so f1 opens the keys dialog from anywhere
 SIDE_KEY = "ctrl+b"
@@ -77,7 +80,8 @@ MENUS = (
         ("Quit", QUIT_KEYS[0]),
     )),
     ("View", (("History", SIDE_KEY), ("Clear history", CLEAR_HISTORY_KEY), None, ("Next tab", "ctrl+pgdn"),
-              ("Previous tab", "ctrl+pgup"), None, ("Theme", THEME_KEY), ("Settings", "f2"), ("Keys", "f1"))),
+              ("Previous tab", "ctrl+pgup"), None, ("Theme", THEME_KEY), ("Look", LOOK_KEY),
+              ("Settings", "f2"), ("Keys", "f1"))),
     ("Tools", (("Start / stop", "ctrl+r"), ("Change tool", TOOL_KEY), ("Pin target", PIN_KEY), ("Clear", "ctrl+l"))),
 )  # fmt: skip
 MENU_WIDTH = sum(len(label) + 2 for label, _ in MENUS)
@@ -131,6 +135,7 @@ update.key(THEME_KEY, help="pick theme")(pick_theme)
 update.on(Resize)(resized)
 update.key("f1", help="keys")(open_keys)
 update.key("f2", help="settings")(open_settings)
+update.key(LOOK_KEY, help="look: theme, styles, icons, spacing")(open_look)
 update.key(MENU_KEY, help="menu")(open_menu)
 
 
@@ -167,34 +172,73 @@ def _version() -> str:
 VERSION = _version()
 
 
+def _status(m: State) -> Text:
+    running = sum(s.running for s in m.tabs)
+    return Text(("● ", "$success"), f"{running} running") if running else Text("● Idle", style="$muted")
+
+
+def _side_button() -> Clickable:
+    return Clickable(Text("◧"), on_click=toggle_side, tip=f"sidebar ({SIDE_KEY})", key="toggle-side")
+
+
+def _theme_button() -> Clickable:
+    return Clickable(Text("◐"), on_click=pick_theme, tip=f"theme ({THEME_KEY})", key="theme")
+
+
+def _search_text(room: int) -> str:
+    return next((text for text in SEARCHES if len(text) <= room), SEARCHES[-1])
+
+
+def _search(room: int) -> Clickable:
+    """The field that opens the palette, as wide as `room` allows."""
+    text = Text(_search_text(room), style="$muted on $surface", wrap=False)
+    return Clickable(text, on_click=press, value=PALETTE_KEY, tip="every command", key="search")
+
+
 def header(m: State, width: int) -> Box:
     """The sidebar's button and the name; the field that opens the palette; what is running and the theme button.
     In a narrow `width` the version goes first, then the field shrinks to its key and to its icon."""
-    running = sum(s.running for s in m.tabs)
-    status = Text(("● ", "$success"), f"{running} running") if running else Text("● Idle", style="$muted")
+    status = _status(m)
     room = width - len("◧icmpx◐") - HEADER_GAPS - len(status.plain)
-    search = next((text for text in SEARCHES if len(text) <= room), SEARCHES[-1])
-    bar = Header(
-        "icmpx",
-        VERSION if len(f" · {VERSION}") <= room - len(search) else None,
-        left=Clickable(Text("◧"), on_click=toggle_side, tip=f"sidebar ({SIDE_KEY})", key="toggle-side"),
-        center=Clickable(Text(search, style="$muted on $surface", wrap=False), on_click=press, value=PALETTE_KEY,
-                         tip="every command", key="search"),
-        right=(status, Clickable(Text("◐"), on_click=pick_theme, tip=f"theme ({THEME_KEY})", key="theme")),
-    )  # fmt: skip
+    fits = len(f" · {VERSION}") <= room - len(_search_text(room))
+    right = status, _theme_button()
+    bar = Header("icmpx", VERSION if fits else None, left=_side_button(), center=_search(room), right=right)
     return Box(bar, padding=(0, 1), width=width)
 
 
+def toolbar(m: State, width: int) -> Box:
+    """The header without the name, over the page: the sidebar beside it has the name."""
+    status = _status(m)
+    room = width - len("◧ │ ◐") - HEADER_GAPS - len(status.plain)
+    parts = _side_button(), Text("│", style="$border"), _search(room), Spacer(), status, _theme_button()
+    return Box(Row(*parts, gap=1), padding=(0, 1), width=width)
+
+
 def screen(m: State) -> Any:
-    if m.height < ROOMY_HEIGHT:
-        yield from _screen(m)
-        return
+    """The menu bar over the page, with the sidebar beside it: open, folded to its icons or hidden."""
+    roomy = m.height >= ROOMY_HEIGHT and not m.compact
+    folded, framed = m.rail_open, m.rail_open or (m.side_open and m.height >= SHORT_HEIGHT)
     # the sidebar follows the terminal's own width
-    page = m.set(side=m.side_open, width=m.width - MARGIN * 2, height=m.height - ROOMY_ROWS)
-    yield Box(Col(*_screen(page, roomy=True), grow=1), padding=(0, MARGIN), grow=1)
+    page = m.set(side=m.side_open)
+    if roomy:
+        page = page.set(width=m.width - MARGIN * 2, height=m.height - ROOMY_ROWS)
+    rows = _framed(page, folded, roomy) if framed else _screen(page, roomy)
+    yield Box(Col(*rows, grow=1), padding=(0, MARGIN if roomy else 0), grow=1)
 
 
-def _screen(m: State, roomy: bool = False) -> Any:
+def _framed(m: State, folded: bool, roomy: bool) -> Any:
+    """The sidebar from the menu bar to the footer, and beside it the toolbar and the tabs."""
+    blank = (Text(""),) if roomy else ()
+    width = m.width - (RAIL_WIDTH if folded else SIDE_WIDTH) - 1
+    page = Col(toolbar(m, width), *blank, tabs(m.set(side=False, width=width), width), grow=1)
+    if m.menu is not None:
+        yield Menu(m.menu, on_pick=picked, key="menu", width=MENU_WIDTH)
+        yield from blank
+    yield Row(rail(m) if folded else sidebar(m, VERSION or " "), page, gap=1, grow=1)
+    yield Footer(footer(m))
+
+
+def _screen(m: State, roomy: bool) -> Any:
     if m.menu is not None:
         menu = Menu(m.menu, on_pick=picked, key="menu", width=MENU_WIDTH)
         if m.height < SHORT_HEIGHT:
@@ -219,9 +263,10 @@ def make(model: State | None = None, file: Path | None = None) -> App:
         model = model.set(tabs=(model.tabs[0].set(opts=opts(model.prefs)), *model.tabs[1:]))
     if model.menu is None:
         model = model.set(menu=MenuState(items=MENUS, horizontal=True))
-    looks = {"input": "box", "tabs": "box"} | dict(model.looks)  # unless the user picked other looks
+    kept = {key: value for key, value in model.looks if key not in OWN_LOOKS}
+    looks: dict[str, Any] = {"input": "box", "tabs": "box"} | kept  # unless the user picked other looks
     # the values were checked against the options tuitela accepts when the file was read (`store._looks`)
-    init = [fx.look(theme=model.theme or None, **looks), fx.focus("tabs.0.host")]  # ty: ignore[invalid-argument-type]
+    init = [fx.look(theme=model.theme or None, **looks), fx.focus("tabs.0.host")]
     return App(model, update, screen, keys=keys, init=init, hover=True)
 
 

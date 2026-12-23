@@ -4,9 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.10] - 2026-12-23
+
+### Added
+
+- Terminal UI: a Look dialog (`f3`) with the theme, borders, solid blocks, tabs, inputs, table lines, spinner, size of
+  the sidebar's icons, spacing and color depth. Each change shows at once and all but the color depth are kept.
+
 ### Changed
 
+- Terminal UI: the sidebar starts with the name, goes from the menu bar to the footer and folds to icons: a new tab of
+  each tool, the history, Theme, Look, Settings and Keys. The command field, the status and the theme button are over the
+  page. In a terminal under 120 columns or 30 rows it still hides whole.
 - Terminal UI: a margin at the sides and blank rows around the header, from 34 rows up.
+- Terminal UI: Look left the Settings dialog.
+- tuitela 0.3.10.
 
 ## [0.2.9] - 2026-12-23
 
