@@ -50,10 +50,14 @@ No Windows, pelo winget:
 winget install oornnery.icmpx
 ```
 
-No Arch Linux, pelo AUR (`icmpx` é a interface de terminal e a linha de comando; `icmpx-gui`, a interface desktop):
+No Arch Linux, com o makepkg (`icmpx` é a interface de terminal e a linha de comando; `icmpx-gui`, a interface desktop):
 
 ```bash
-yay -S icmpx-bin
+curl -fsSL --create-dirs -o ~/icmpx-bin/PKGBUILD https://raw.githubusercontent.com/oornnery/icmpx/dev/packaging/aur/PKGBUILD
+```
+
+```bash
+makepkg -si -D ~/icmpx-bin
 ```
 
 A [última release](https://github.com/oornnery/icmpx/releases/latest) tem versões de 64 bits com tudo dentro,
