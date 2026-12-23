@@ -44,6 +44,22 @@ Requires Python 3.11 or newer.
 
 ### Without Python
 
+On Windows, with winget:
+
+```powershell
+winget install oornnery.icmpx
+```
+
+On Arch Linux, with makepkg (`icmpx` is the terminal UI and the command line, `icmpx-gui` the desktop UI):
+
+```bash
+curl -fsSL --create-dirs -o ~/icmpx-bin/PKGBUILD https://raw.githubusercontent.com/oornnery/icmpx/dev/packaging/aur/PKGBUILD
+```
+
+```bash
+makepkg -si -D ~/icmpx-bin
+```
+
 The [latest release](https://github.com/oornnery/icmpx/releases/latest) has 64-bit builds with everything inside,
 desktop UI included:
 
