@@ -1,15 +1,33 @@
-"""The App: shortcuts (each one a command of the palette and a line of the keys dialog), the menu bar, `run`."""
+"""The App: shortcuts (each one a command of the palette and a line of the keys dialog), the menu bar, the header."""
 
 from __future__ import annotations
 
 from functools import partial
+from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING, Any
 
-from tuitela import App, AppKeys, Help, Key, Menu, MenuState, Modal, Resize, Update, fx
+from tuitela import (
+    App,
+    AppKeys,
+    Box,
+    Clickable,
+    Header,
+    Help,
+    Key,
+    Menu,
+    MenuState,
+    Modal,
+    Resize,
+    Row,
+    Text,
+    Update,
+    Viewport,
+    fx,
+)
 
 from . import store
 from .settings import open_settings
-from .state import MAX_TABS, TOOLS, State, opts
+from .state import MAX_TABS, SHORT_HEIGHT, TOOLS, State, opts
 from .update import (
     clear,
     clear_history,
@@ -18,6 +36,7 @@ from .update import (
     new_tab,
     next_tool,
     pin,
+    press,
     resized,
     set_tab,
     start_current,
@@ -44,7 +63,7 @@ CLOSE_KEY = "alt+w"  # ctrl+w deletes a word in a field
 NEW_KEYS = {"ping": "alt+p", "trace": "alt+t", "mtr": "alt+m"}
 # the App's own keys: the palette lists them itself, the keys dialog needs them spelled out
 APP_KEYS = ((PALETTE_KEY, "commands"), (HELP_KEY, "help"), ("/".join(QUIT_KEYS), "quit"))
-KEYS_WIDTH = 44
+KEYS_WIDTH = 56
 # the menu bar: each item runs its key, so the menus, the palette and the keys dialog never disagree. An item
 # whose key does nothing now stays lit: tuitela draws a bar's open menu only from a MenuState kept in the model,
 # and a copy with greyed items would not be the one the App updates
@@ -60,6 +79,9 @@ MENUS = (
               ("Previous tab", "ctrl+pgup"), None, ("Theme", THEME_KEY), ("Settings", "f2"), ("Keys", "f1"))),
     ("Tools", (("Start / stop", "ctrl+r"), ("Change tool", TOOL_KEY), ("Pin target", PIN_KEY), ("Clear", "ctrl+l"))),
 )  # fmt: skip
+MENU_WIDTH = sum(len(label) + 2 for label, _ in MENUS)
+SEARCHES = (f" ⌕ Commands…{PALETTE_KEY:>12} ", f" ⌕ {PALETTE_KEY} ", " ⌕ ")  # the widest that fits is drawn
+HEADER_GAPS = 8  # columns the header leaves at its ends and between its parts
 
 update = Update()  # every key is a ctrl or alt chord, esc or a function key: none of them is text a field would take
 
@@ -74,7 +96,7 @@ def open_keys(m: State) -> Any:
 
 
 def keys_dialog(pairs: tuple[tuple[str, str], ...]) -> Modal:
-    return Modal(Help(pairs, rows=True), title="Keys", width=KEYS_WIDTH)
+    return Modal(Viewport(Help(pairs, rows=True), focusable=True), title="Keys", width=KEYS_WIDTH)
 
 
 def open_menu(m: State) -> Any:
@@ -100,9 +122,9 @@ update.key("ctrl+l", help="clear", when="ran")(clear)
 update.key(TOOL_KEY, help="change tool", when="fresh")(next_tool)
 update.key(SIDE_KEY, help="history: enter opens a run")(toggle_side)
 update.key(PIN_KEY, help="pin or unpin the target")(pin)
-update.key(CLEAR_HISTORY_KEY, help="clear history", when=lambda m: bool(m.history))(clear_history)
+update.key(CLEAR_HISTORY_KEY, help="clear history", when="history")(clear_history)
 update.key(THEME_KEY, help="pick theme")(pick_theme)
-update.on(Resize)(lambda m, msg: resized(m, msg.width))
+update.on(Resize)(resized)
 update.key("f1", help="keys")(open_keys)
 update.key("f2", help="settings")(open_settings)
 update.key(MENU_KEY, help="menu")(open_menu)
@@ -131,9 +153,42 @@ def picked(m: State, label: str) -> Any:
     return after, [*focus, *(cmd if isinstance(cmd, list) else [cmd])]
 
 
+def _version() -> str:
+    try:
+        return f"v{version('icmpx')}"
+    except PackageNotFoundError:  # a frozen build without the package's metadata
+        return ""
+
+
+VERSION = _version()
+
+
+def header(m: State, width: int) -> Box:
+    """The sidebar's button and the name; the field that opens the palette; what is running and the theme button.
+    In a narrow `width` the version goes first, then the field shrinks to its key and to its icon."""
+    running = sum(s.running for s in m.tabs)
+    status = Text(("● ", "$success"), f"{running} running") if running else Text("● Idle", style="$muted")
+    room = width - len("◧icmpx◐") - HEADER_GAPS - len(status.plain)
+    search = next((text for text in SEARCHES if len(text) <= room), SEARCHES[-1])
+    bar = Header(
+        "icmpx",
+        VERSION if len(f" · {VERSION}") <= room - len(search) else None,
+        left=Clickable(Text("◧"), on_click=toggle_side, tip=f"sidebar ({SIDE_KEY})", key="toggle-side"),
+        center=Clickable(Text(search, style="$muted on $surface", wrap=False), on_click=press, value=PALETTE_KEY,
+                         tip="every command", key="search"),
+        right=(status, Clickable(Text("◐"), on_click=pick_theme, tip=f"theme ({THEME_KEY})", key="theme")),
+    )  # fmt: skip
+    return Box(bar, padding=(0, 1), width=width)
+
+
 def screen(m: State) -> Any:
     if m.menu is not None:
-        yield Menu(m.menu, on_pick=picked, key="menu")
+        menu = Menu(m.menu, on_pick=picked, key="menu", width=MENU_WIDTH)
+        if m.height < SHORT_HEIGHT:
+            yield Row(menu, header(m, m.width - MENU_WIDTH))
+        else:
+            yield menu
+            yield header(m, m.width)
     yield from view(m)
 
 
@@ -147,10 +202,10 @@ def make(model: State | None = None, file: Path | None = None) -> App:
         model = model.set(tabs=(model.tabs[0].set(opts=opts(model.prefs)), *model.tabs[1:]))
     if model.menu is None:
         model = model.set(menu=MenuState(items=MENUS, horizontal=True))
-    looks = {"input": "box"} | dict(model.looks)  # boxed fields unless the user picked another look
+    looks = {"input": "box", "tabs": "box"} | dict(model.looks)  # unless the user picked other looks
     # the values were checked against the options tuitela accepts when the file was read (`store._looks`)
     init = [fx.look(theme=model.theme or None, **looks), fx.focus("tabs.0.host")]  # ty: ignore[invalid-argument-type]
-    return App(model, update, screen, keys=keys, init=init)
+    return App(model, update, screen, keys=keys, init=init, hover=True)
 
 
 def run() -> None:

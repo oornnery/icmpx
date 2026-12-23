@@ -12,7 +12,7 @@ from icmpx._models import Hop, Reply, Stats
 TOOLS = {"ping": "Ping", "trace": "Traceroute", "mtr": "MTR"}  # kind -> name
 NAMES = tuple(TOOLS.values())
 MIN_INTERVAL = 0.2  # seconds; anything faster floods the target (the desktop app has the same floor)
-MAX_INTERVAL = 10.0  # seconds; the job sleeps the whole interval before Stop can reach it
+MAX_INTERVAL = 10.0  # seconds
 MAX_ROWS = 500  # replies kept per host for the chart
 MAX_HOSTS = 10  # hosts in one Ping tab: each is a thread and a line of the chart
 MAX_TABS = 9  # alt+1..9 reach every tab
@@ -37,6 +37,7 @@ LOOKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 KEPT_LOOKS = ("border", "tabs", "input", "grid")  # the color depth follows the terminal, so it is not kept
 WIDE = 120  # columns of the page (the panel left out) from which the chart sits beside the table
+SHORT_HEIGHT = 30  # rows under which the menu and the header share one and the results give up their spare rows
 SIDE_MIN = 120  # columns from which the history panel shows unless toggled
 # (option, label, type, lowest, highest): the settings dialog and each tab's options are checked against these
 LIMITS: tuple[tuple[str, str, type, float, float], ...] = (
@@ -218,6 +219,7 @@ class State(Model):
     prefs: Prefs = Prefs()
     menu: MenuState | None = None  # the menu bar's marked and open menus; `app.make` puts its items in
     width: int = 110  # the terminal's, from Resize
+    height: int = 30
     side: bool | None = None  # the history panel, as toggled (None: shown on a wide enough screen)
     history: tuple[Entry, ...] = ()  # newest first
     saved: tuple[Entry, ...] = ()

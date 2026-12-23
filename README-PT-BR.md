@@ -91,8 +91,9 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 ```
 
-O `mtr` atualiza a tabela ao vivo no terminal e deixa a final nele; com a saída redirecionada, imprime só a
-final. `ctrl+c` encerra antes.
+No terminal, `trace` e `mtr` preenchem uma tabela abaixo do prompt conforme as respostas chegam e a deixam ali: o que
+estava na tela continua. Com a saída redirecionada, o `trace` imprime uma linha por salto e o `mtr`, a tabela final.
+`ctrl+c` encerra antes.
 
 `-c` número de pings ou de rodadas do MTR, `-i` segundos entre eles, `-s` bytes de carga útil, `-W` timeout em
 segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS reverso.
@@ -100,8 +101,9 @@ segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS revers
 ## Interface de terminal
 
 Ping, Traceroute e MTR em abas que rodam lado a lado. Cada aba tem uma barra de requisição (ferramenta,
-alvo, suas opções, Start), uma linha de status, um gráfico e uma tabela. Um painel lateral guarda as
-execuções recentes e os alvos fixados; configurações, tema e histórico ficam guardados entre execuções.
+alvo, suas opções, Start), uma linha de status, um gráfico e uma tabela. O cabeçalho tem o botão da sidebar,
+a paleta de comandos, quantas abas estão rodando e o seletor de tema. A sidebar tem New tab, os alvos fixados,
+as execuções recentes, Settings e Keys. Configurações, tema e histórico ficam guardados entre execuções.
 Feita com [tuitela](https://pypi.org/project/tuitela/).
 
 | Tecla                   | Ação                                                            |
@@ -114,7 +116,7 @@ Feita com [tuitela](https://pypi.org/project/tuitela/).
 | `alt+w`                 | fecha a aba                                                     |
 | `alt+1`..`9`            | vai para uma aba                                                |
 | `ctrl+pgdn` `ctrl+pgup` | próxima aba ou aba anterior                                     |
-| `ctrl+b`                | painel de histórico; `enter` abre os resultados de uma execução |
+| `ctrl+b`                | sidebar; `enter` abre os resultados de uma execução recente     |
 | `alt+s`                 | fixa ou desafixa o alvo                                         |
 | `alt+h`                 | limpa o histórico                                               |
 | `ctrl+s`                | salva um relatório da última execução (`.txt`, `.csv` e `.svg`) |
