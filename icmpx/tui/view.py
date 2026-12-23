@@ -1,4 +1,4 @@
-"""The view: the history panel, the tabs and the open session's page (request bar, status strip, results), the
+"""The view: the sidebar, the tabs and the open session's page (request bar, status strip, results), the
 footer. Results fill the page: chart and table side by side on a wide screen, stacked on a narrow one."""
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from tuitela import (
     BarChart,
     Button,
+    Clickable,
     Col,
     Footer,
     Help,
@@ -21,6 +22,7 @@ from tuitela import (
     Panel,
     Row,
     Select,
+    Spacer,
     Spinner,
     Switch,
     Table,
@@ -28,6 +30,7 @@ from tuitela import (
     Text,
     Wrap,
     fx,
+    look,
     render,
 )
 
@@ -38,6 +41,7 @@ from .state import (
     MAX_LABEL,
     OPTIONS,
     SHORT,
+    SHORT_HEIGHT,
     TOOLS,
     WIDE,
     Entry,
@@ -48,7 +52,7 @@ from .state import (
     Trace,
     totals,
 )
-from .update import STARTS, close_tab, new_tab, open_entry, pick_tool, run_entry, set_dns, set_tab, stop
+from .update import STARTS, close_tab, new_tab, open_entry, pick_tool, press, run_entry, set_dns, set_tab, stop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -60,12 +64,16 @@ Sheet = tuple[tuple[str, ...], Rows, str]  # columns, rows and the summary line:
 STATS_COLUMNS = ("loss", "sent", "last", "avg", "best", "worst", "stdev")
 CHART_HEIGHT = 8  # rows of a stacked chart: the table below needs the room
 MTR_CHART_HEIGHT = 5
+MTR_SHORT_CHART_HEIGHT = 2  # on a short terminal: the hops need the rows
+TABLE_HOSTS = 3  # hosts the table under a ping's chart shows however short the terminal
+PING_CHROME = 15  # rows of a short terminal that are neither the chart's panel nor the table's host rows
+MIN_CHART_PANEL = 5  # its border, the legend and two rows of lines
 LINE_COLORS = ("$primary", "$success", "$warning", "$error", "$secondary")  # one per pinged host, in turn
 BARS_WIDTH = 22  # columns of the average-latency bars beside the MTR table
 SIDE_CHART_WIDTH = 34  # columns of the MTR chart and bars beside the hop table on a wide screen
 HOSTNAME_WIDTH = 20  # longer MTR hostnames are cut: the whole hop row fits in 110 columns
 REPORT_SIZE = (120, 36)  # columns and rows of the SVG of a report
-SIDE_WIDTH = 38  # columns of the history panel
+SIDE_WIDTH = 38  # columns of the sidebar
 PANEL_CHROME = 4  # columns a panel's border and padding take
 TOOL_WIDTH = 18  # the tool box: its border, the longest name and the select's arrow
 BOX_CHROME = 6  # columns a boxed field adds to its label: the corners and the spaces around the title
@@ -73,6 +81,7 @@ START_WIDTH = 10  # the Start or Stop button and its gap
 MIN_TARGET = 30  # columns the target box keeps before the options move to a row of their own
 # tab labels shrink so every tab fits the width: tuitela's Tabs draw what fits and cut the rest
 TAB_CHROME = 6  # columns a tab adds to its label: padding, its close mark and the gap
+BOX_ROWS = 2  # rows the box look of the tabs takes over the underlined one
 PLUS_WIDTH = 3  # the [+] after the last tab
 DAY = 86400  # seconds: an older run shows its date, not its time
 SUGGESTIONS = 3  # targets on the page of a tab that has not run
@@ -161,7 +170,8 @@ def save_report(m: State) -> Any:
     s = m.tool
     columns, rows, summary = sheet(s)
     body = report.text(TOOLS[s.kind], s.target, (s.started, s.ended or time.time()), summary, columns, rows)
-    frame = render(Col(*view(m.set(width=REPORT_SIZE[0], side=False))), *REPORT_SIZE)
+    wide = m.set(width=REPORT_SIZE[0], height=REPORT_SIZE[1], side=False)
+    frame = render(Col(*view(wide)), *REPORT_SIZE)
     base = report.name(s.kind, s.target, s.started)
     return m, fx.work(partial(report.write, base, body, (columns, *rows), frame), name="report", on_done=saved)
 
@@ -223,8 +233,9 @@ def _counts(s: Session) -> str:
     return text if t.avg is None else f"{text} · min/avg/max {_ms(t.low)}/{t.avg:.2f}/{_ms(t.high)} ms"
 
 
-def _status(s: Session) -> Iterator[Any]:
-    """The state, what the run counts so far and how long it has run; under it the error, or a blank line."""
+def _status(s: Session, short: bool) -> Iterator[Any]:
+    """The state, what the run counts so far and how long it has run; under it the error, or a blank line
+    when the terminal has one to spare."""
     if s.running:
         state: Any = Spinner()
     else:
@@ -232,7 +243,8 @@ def _status(s: Session) -> Iterator[Any]:
     words = ("running" if s.running else "stopped" if s.started else "ready", _counts(s))
     line = " · ".join(filter(None, (*words, _elapsed(s) if s.started else "")))
     yield Row(state, Text(line, style="$muted", grow=1, wrap=False), gap=1)  # one line: a second moves the page
-    yield Text(s.error, style="$error", wrap=False)
+    if s.error or not short:
+        yield Text(s.error, style="$error", wrap=False)
 
 
 # ------------------------------------------------------------ results
@@ -248,25 +260,31 @@ def _bars(pairs: Iterator[tuple[str, float | None]]) -> BarChart:
     return BarChart([(label, round(avg, 2)) for label, avg in pairs if avg is not None])
 
 
-def _ping_results(s: Ping, wide: bool) -> Iterator[Any]:
+def _chart_panel_height(s: Ping, height: int) -> int:
+    """Rows of the stacked chart's panel: what the table's first hosts leave of `height`, up to the usual."""
+    left = height - PING_CHROME - min(len(s.tallies), TABLE_HOSTS) - bool(s.error)
+    return max(MIN_CHART_PANEL, min(CHART_HEIGHT + 3, left))
+
+
+def _ping_results(s: Ping, wide: bool, height: int) -> Iterator[Any]:
     if not any(s.history):
         yield Panel(_table(s), grow=1)
         return
     colors = [LINE_COLORS[i % len(LINE_COLORS)] for i in range(len(s.history))]
     lines = LineChart([latency(replies) for replies in s.history], colors=colors, minimum=0, grow=1)
-    legend = Row(*(Text(f"━ {host}", style=color) for (host, _), color in zip(s.tallies, colors, strict=True)), gap=2)
+    legend = Wrap(*(Text(f"━ {host}", style=color) for (host, _), color in zip(s.tallies, colors, strict=True)), gap=2)
     if wide:
         yield Row(Panel(_table(s, grow=0)), Panel(lines, legend, title="rtt ms", grow=1), gap=1, grow=1)
     else:
-        yield Panel(lines, legend, title="rtt ms", height=CHART_HEIGHT + 3)
+        yield Panel(lines, legend, title="rtt ms", height=_chart_panel_height(s, height))
         yield Panel(_table(s), grow=1)
 
 
-def _trace_results(s: Trace, _wide: bool) -> Iterator[Any]:
+def _trace_results(s: Trace, _wide: bool, _height: int) -> Iterator[Any]:
     yield Panel(_table(s), grow=1)
 
 
-def _mtr_results(s: Mtr, wide: bool) -> Iterator[Any]:
+def _mtr_results(s: Mtr, wide: bool, height: int) -> Iterator[Any]:
     table = Panel(_table(s, gap=1, widths=(None, None, HOSTNAME_WIDTH, *(None,) * len(STATS_COLUMNS))), grow=1)
     bars = _bars((str(ttl), t.stats.avg) for ttl, t in enumerate(s.hops, 1))
     chart = LineChart([latency(s.trail)], minimum=0) if s.trail else None
@@ -275,11 +293,12 @@ def _mtr_results(s: Mtr, wide: bool) -> Iterator[Any]:
         yield Row(table, Col(*top, Panel(bars, title="avg ms", grow=1), width=SIDE_CHART_WIDTH), gap=1, grow=1)
         return
     if chart:
-        yield Panel(chart, title="target rtt ms", height=MTR_CHART_HEIGHT + 2)
+        rows = MTR_SHORT_CHART_HEIGHT if height < SHORT_HEIGHT else MTR_CHART_HEIGHT
+        yield Panel(chart, title="target rtt ms", height=rows + 2)
     yield Row(table, Panel(bars, title="avg ms", width=BARS_WIDTH), gap=1, grow=1)
 
 
-RESULTS: dict[str, Callable[[Any, bool], Iterator[Any]]] = {
+RESULTS: dict[str, Callable[[Any, bool, int], Iterator[Any]]] = {
     "ping": _ping_results, "trace": _trace_results, "mtr": _mtr_results,
 }  # fmt: skip
 
@@ -309,18 +328,24 @@ def _empty(m: State) -> Iterator[Any]:
     yield Panel(Help(KEYS, rows=True), title="keys")
 
 
+def _boxed(m: State) -> bool:
+    """Whether the tabs frame the page: only with rows to spare, else the tabs are underlined."""
+    return look.tabs == "box" and m.height >= SHORT_HEIGHT + BOX_ROWS
+
+
 def _page(m: State) -> Iterator[Any]:
     s = m.tool
-    yield from _request(s, m.width - (SIDE_WIDTH + 1 if m.side_open else 0))
-    yield from _status(s)
+    frame = PANEL_CHROME if _boxed(m) else 0
+    yield from _request(s, m.width - (SIDE_WIDTH + 1 if m.side_open else 0) - frame)
+    yield from _status(s, m.height < SHORT_HEIGHT)
     if not s.started and not s.running:
         yield from _empty(m)
         return
     wide = m.width - (SIDE_WIDTH if m.side_open else 0) >= WIDE
-    yield from RESULTS[s.kind](s, wide)
+    yield from RESULTS[s.kind](s, wide, m.height)
 
 
-# ------------------------------------------------------------ the history panel, the footer
+# ------------------------------------------------------------ the sidebar, the footer
 
 
 def _when(e: Entry) -> str:
@@ -332,31 +357,40 @@ def _cut(text: str, room: int) -> str:
 
 
 def entry_line(e: Entry) -> str:
-    """One line of the panel: the tool and target, then the time, loss and average of a run."""
+    """One line of the sidebar: the tool and target, then the time, loss and average of a run."""
     right = "" if not e.when else f"{_when(e)} {'-' if e.loss is None else f'{e.loss:.0f}%':>4}"
     room = SIDE_WIDTH - PANEL_CHROME - 4 - len(right)
     left = f"{SHORT[e.kind]:<5} {e.target}"
     return f"{_cut(left, room):<{room}} {right}".rstrip()
 
 
+def _side_item(label: str, key: str) -> Clickable:
+    """A line of the sidebar that runs `key`, shown at its right."""
+    return Clickable(
+        Row(Text(label), Spacer(), Text(key, style="$muted")), on_click=press, value=key, key=f"side-{key}"
+    )
+
+
 def _side(m: State) -> Panel:
+    """New tab, the pinned targets and the recent runs, and at the bottom Settings and Keys."""
     items: list[Any] = []
     if m.saved:
         items += [ListGroup("Saved"), *m.saved]
     if m.history:
-        items += [ListGroup("Recent"), *m.history]
+        items += [ListGroup("")] * bool(items) + [ListGroup("Recent"), *m.history]
     empty = "no runs yet (alt+s pins one)"
     history = List(tuple(items), render=entry_line, on_pick=open_entry, empty=empty, key="history", grow=1)
-    return Panel(history, title="history", width=SIDE_WIDTH)
+    pinned = _side_item("  Settings", "f2"), _side_item("  Keys", "f1")
+    return Panel(Col(_side_item("+ New tab", "alt+p"), Text(" "), history, *pinned), width=SIDE_WIDTH)
 
 
 def footer(m: State) -> tuple[tuple[str, str], ...]:
-    """The four or five keys that matter now; f1 and the palette list every one."""
+    """The three or four keys that matter now; the header has the palette's, which lists every one."""
     if m.running:
-        return ("esc", "stop"), ("alt+p/t/m", "new tab"), ("ctrl+b", "history"), ("ctrl+p", "commands")
+        return ("esc", "stop"), ("alt+p/t/m", "new tab"), ("ctrl+b", "history")
     if m.ran:
-        return ("ctrl+r", "again"), ("ctrl+s", "save"), ("ctrl+l", "clear"), ("alt+s", "pin"), ("ctrl+p", "commands")
-    return ("enter", "start"), ("ctrl+o", "tool"), ("ctrl+b", "history"), ("f10", "menu"), ("ctrl+p", "commands")
+        return ("ctrl+r", "again"), ("ctrl+s", "save"), ("ctrl+l", "clear"), ("alt+s", "pin")
+    return ("enter", "start"), ("ctrl+o", "tool"), ("ctrl+b", "history"), ("f10", "menu")
 
 
 def _tabs(m: State, width: int) -> Tabs:
@@ -364,7 +398,8 @@ def _tabs(m: State, width: int) -> Tabs:
     room = min(MAX_LABEL, max(1, (width - 2 - PLUS_WIDTH) // len(m.tabs) - TAB_CHROME))
     labels = [s.label(room) for s in m.tabs]
     plus = Button("+", on_click=partial(new_tab, kind="ping"), variant="primary", key="new-tab", width=PLUS_WIDTH)
-    return Tabs(labels, m.tab, on_change=set_tab, on_close=close_tab, body=_page(m), trailing=plus, grow=1)
+    style = "line" if look.tabs == "box" and not _boxed(m) else None  # None: the look picked in Settings
+    return Tabs(labels, m.tab, look=style, on_change=set_tab, on_close=close_tab, body=_page(m), trailing=plus, grow=1)
 
 
 def view(m: State) -> Iterator[Any]:

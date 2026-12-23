@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+## [0.2.8] - 2026-12-23
+
+### Added
+
+- `Client.hops()`: `traceroute()` as an iterator, each hop as soon as it is measured.
+
+### Changed
+
+- Terminal UI: a new frame. A header under the menus has the sidebar button, the version, a Commands field that opens
+  the palette, how many tabs are running and a theme button; on a short terminal it shares the menus' row. The history
+  panel is now a sidebar with New tab on top and Settings and Keys at the bottom.
+- Terminal UI: the tabs frame their page, the `box` look, by default. Settings still has `line` and `pill`, and a short
+  terminal keeps `line`.
+- Terminal UI: clearing the history asks first.
+- Terminal UI: on a short terminal (80x24) a ping shows its chart and its table together, and an MTR more hops.
+- `icmpx mtr` draws its table below the prompt instead of taking over the terminal, with a trend per hop from 100
+  columns on.
+- `icmpx trace` shows each hop as it is measured, in a table when in a terminal.
+
+### Fixed
+
+- `ctrl+c` ends `icmpx trace` with the hops found so far.
+- Terminal UI: Stop ends a run at once instead of after the interval.
+- Terminal UI: the keys dialog scrolls on a short terminal, down to its last line.
+
 ## [0.2.7] - 2026-12-22
 
 ### Added

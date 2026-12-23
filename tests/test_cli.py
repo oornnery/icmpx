@@ -1,6 +1,8 @@
+from collections.abc import Iterator
+
 import pytest
 
-from icmpx import Client, Reply
+from icmpx import Client, Hop, Reply
 from icmpx.__main__ import main
 
 TARGET = "192.0.2.9"
@@ -61,3 +63,13 @@ def test_mtr_prints_the_table_when_interrupted(monkeypatch, capsys) -> None:
     monkeypatch.setattr("icmpx.__main__.time.sleep", interrupt)
     assert mtr("-c", "5") == 0
     assert TARGET in capsys.readouterr().out
+
+
+def test_trace_prints_the_hops_found_before_an_interruption(monkeypatch, capsys) -> None:
+    def hops(self: Client, *_: object, **__: object) -> Iterator[Hop]:
+        yield Hop(1, (Reply(TARGET, 1, addr="192.0.2.1", rtt=1.0, type=11),))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Client, "hops", hops)
+    assert main(["trace", TARGET]) == 1
+    assert "192.0.2.1" in capsys.readouterr().out

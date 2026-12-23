@@ -10,12 +10,12 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from tuitela import fx, look, remove_at, set_at
+from tuitela import Key, fx, look, remove_at, set_at
 
 from icmpx._models import TIME_EXCEEDED
 
 from . import store
-from .jobs import Round, mtr_job, own_thread, ping_job, trace_job
+from .jobs import Round, mtr_job, ping_job, trace_job
 from .state import (
     KEPT_LOOKS,
     MAX_HISTORY,
@@ -40,6 +40,8 @@ from .state import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from tuitela import Resize
 
     from icmpx._models import Hop
 
@@ -78,11 +80,14 @@ def _current(m: State, sid: int, run: int) -> bool:
     return s is not None and s.running and s.run == run
 
 
-def _job(fn: Callable[[], Any], sid: int, run: int, on_progress: Callable[..., Any]) -> Any:
-    """The session's one job, on a thread of its own (see `own_thread`)."""
+def _job(fn: Callable[..., Any], sid: int, run: int, on_progress: Callable[..., Any]) -> Any:
+    """The session's one job. It never ends by itself, so a thread of its own: in the loop's shared pool, nine
+    of them would leave the report writer waiting."""
     return fx.work(
-        own_thread(fn),
+        fn,
         name=(JOB, sid),
+        own_thread=True,
+        stop=True,
         on_progress=on_progress,
         on_done=partial(done, sid=sid, run=run),
         on_error=partial(failed, sid=sid, run=run),
@@ -101,13 +106,11 @@ def persist(m: State) -> list[Any]:
     """Write what the store keeps, in the background; nothing when the State has no file (tests)."""
     if not m.store:
         return []
-    return [
-        fx.work(
-            lambda: store.save(m.store, store.dump(m)),
-            name="store",
-            on_error=lambda m, error: (m, fx.toast(error, "error", "Not saved")),
-        )
-    ]
+    return [fx.work(partial(store.save, m.store, store.dump(m)), name="store", on_error=not_saved)]
+
+
+def not_saved(m: State, error: str) -> Result:
+    return m, fx.toast(error, "error", "Not saved")
 
 
 def _remember(m: State, s: Session) -> State:
@@ -219,8 +222,13 @@ def themed(m: State, name: str) -> Result:
     return m, persist(m)
 
 
-def resized(m: State, width: int) -> State:
-    return m.set(width=width)
+def resized(m: State, msg: Resize) -> State:
+    return m.set(width=msg.width, height=msg.height)
+
+
+def press(m: State, key: str) -> Result:
+    """A click that runs a key, as the menus do."""
+    return m, fx.send(Key(key))
 
 
 # ------------------------------------------------------------ the tool of a tab, the history panel
@@ -272,7 +280,12 @@ def pin(m: State) -> Result:
 
 
 def clear_history(m: State) -> Result:
-    """Forget the recent runs; the pinned targets stay."""
+    """Ask before forgetting the recent runs; the pinned targets stay."""
+    question = "Clear the recent runs and their results? Pinned targets stay."
+    return m, fx.confirm(question, yes="Clear", danger=True, on_yes=forget_history)
+
+
+def forget_history(m: State) -> Result:
     m = m.set(history=())
     return m, [fx.toast("History cleared"), *persist(m)]
 

@@ -24,6 +24,7 @@ if sys.platform == "win32":
     from . import _windows
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from types import TracebackType
 
 _ICMP_HEADER = struct.Struct("!BBHHH")  # type, code, checksum, identifier, sequence
@@ -319,18 +320,31 @@ class Client:
         resolve_dns: bool = False,
     ) -> list[Hop]:
         """Probe each TTL from 1 up, stopping where the target answers or is reported unreachable."""
+        return list(
+            self.hops(target, max_hops=max_hops, probes=probes, timeout=timeout, size=size, resolve_dns=resolve_dns)
+        )
+
+    def hops(
+        self,
+        target: str,
+        *,
+        max_hops: int = 30,
+        probes: int = 3,
+        timeout: float | None = None,
+        size: int = 0,
+        resolve_dns: bool = False,
+    ) -> Iterator[Hop]:
+        """`traceroute`, each hop as soon as it is measured."""
         addr = resolve(target)
         wait = self.timeout if timeout is None else timeout
-        hops: list[Hop] = []
         for ttl in range(1, max_hops + 1):
             replies = tuple(self._echo(addr, ttl, wait, size) for _ in range(probes))
             hop = Hop(ttl, replies)
             if resolve_dns and hop.addr is not None:
                 hop = Hop(ttl, replies, reverse_dns(hop.addr))
-            hops.append(hop)
+            yield hop
             if any(r.type in (ECHO_REPLY, DEST_UNREACHABLE) for r in replies):
-                break
-        return hops
+                return
 
 
 def probe(target: str, *, ttl: int = 64, timeout: float = 1.0, size: int = 0) -> Reply:

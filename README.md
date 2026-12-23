@@ -89,8 +89,8 @@ icmpx trace HOST [-m 30] [-n] [-W 1.0]
 icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 ```
 
-`mtr` updates its table live in a terminal and leaves the final one there; piped, it prints only that one.
-`ctrl+c` stops it early.
+In a terminal, `trace` and `mtr` fill a table in below the prompt as the answers come, and leave it there: what was
+on screen stays. Piped, `trace` prints a line per hop and `mtr` its final table. `ctrl+c` stops early.
 
 `-c` pings or MTR rounds, `-i` seconds between them, `-s` payload bytes, `-W` timeout in seconds,
 `-m` maximum hops, `-n` skips reverse DNS.
@@ -98,8 +98,9 @@ icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 ## Terminal UI
 
 Ping, Traceroute and MTR in tabs that run side by side. Each tab has a request bar (tool, target, its own
-options, Start), a status line, a chart and a table. A side panel keeps recent runs and pinned targets;
-settings, theme and history are kept between runs. Built on [tuitela](https://pypi.org/project/tuitela/).
+options, Start), a status line, a chart and a table. The header has the sidebar button, the command palette,
+how many tabs are running and the theme picker. The sidebar has New tab, pinned targets, recent runs, Settings
+and Keys. Settings, theme and history are kept between runs. Built on [tuitela](https://pypi.org/project/tuitela/).
 
 | Key                     | Action                                                    |
 | ----------------------- | --------------------------------------------------------- |
@@ -111,7 +112,7 @@ settings, theme and history are kept between runs. Built on [tuitela](https://py
 | `alt+w`                 | close the tab                                             |
 | `alt+1`..`9`            | go to a tab                                               |
 | `ctrl+pgdn` `ctrl+pgup` | next or previous tab                                      |
-| `ctrl+b`                | history panel; `enter` opens the results of a run         |
+| `ctrl+b`                | sidebar; `enter` opens the results of a recent run        |
 | `alt+s`                 | pin or unpin the target                                   |
 | `alt+h`                 | clear the history                                         |
 | `ctrl+s`                | save a report of the last run (`.txt`, `.csv` and `.svg`) |

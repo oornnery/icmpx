@@ -81,7 +81,7 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[Any]]:
         monkeypatch.setattr(jobs, "Client", FakeClient)
         monkeypatch.setattr(jobs, "resolve", fake_resolve)
         monkeypatch.setattr(jobs, "reverse_dns", lambda addr: f"name-{addr}")
-        monkeypatch.setattr(jobs, "MTR_INTERVAL", 0)
+        monkeypatch.setattr(jobs, "MTR_INTERVAL", 0.01)  # at 0 the instant probes flood the loop, which never ends
         return clients
 
     return install
@@ -398,6 +398,20 @@ def test_the_plus_stays_whole_when_the_tabs_scroll(look: str) -> None:
     m = State(tabs=tabs, next_id=MAX_TABS, looks=(("tabs", look),), side=False)
 
     assert "[+]" in Tester(app.make(m), (60, 30), cmds=True).screen()
+
+
+@pytest.mark.parametrize(
+    ("height", "looks", "above"),
+    [(32, (), "┐"), (31, (), "icmpx"), (24, (), "File"), (34, (("tabs", "line"),), "icmpx")],
+)
+def test_the_tabs_are_a_box_unless_the_terminal_is_short_or_another_look_is_kept(
+    height: int, looks: tuple[tuple[str, str], ...], above: str
+) -> None:
+    lines = Tester(app.make(State(side=False, looks=looks)), (110, height), cmds=True).screen().splitlines()
+
+    row = next(i for i, line in enumerate(lines) if "[+]" in line)
+
+    assert above in lines[row - 1]
 
 
 def test_closing_the_last_tab_leaves_a_fresh_ping() -> None:
@@ -1014,6 +1028,59 @@ def test_the_layout_follows_the_width(width: int, side: bool, beside: bool) -> N
     assert ("rtt ms" in lines[row - 1]) is beside  # the chart's panel starts on the table's panel row
 
 
+def test_the_header_opens_the_palette_the_themes_and_the_sidebar() -> None:
+    t = drive()
+
+    for control, title in (("search", "Commands"), ("theme", "Theme")):
+        t.click(control)
+        assert t.dialog is not None
+        assert title in t.screen()
+        t.press("esc")
+        assert (t.dialog, t.focus) == (None, ("tabs", 0, "host"))
+    t.click("toggle-side")
+    assert (t.model.side_open, t.focus) == (True, ("history",))
+    t.click("toggle-side")
+    assert (t.model.side_open, t.focus) == (False, ("tabs", 0, "host"))
+
+
+def test_the_header_counts_the_running_tabs() -> None:
+    tabs = (Ping(running=True, started=1.0), Trace(id=1), Mtr(id=2, running=True, started=1.0))
+
+    assert "● 2 running" in drive(State(tabs=tabs, next_id=3, tab=1)).screen()
+    assert "● Idle" in drive().screen()
+
+
+@pytest.mark.parametrize(("size", "search", "titled"), [
+    ((130, 34), "⌕ Commands…", True), ((80, 24), "⌕ Commands…", True), ((60, 24), "⌕ ctrl+p", False),
+    ((50, 24), "⌕", False), ((56, 34), "⌕ Commands…", False),
+])  # fmt: skip
+def test_the_header_fits_the_terminal_and_shares_the_menus_row_on_a_short_one(
+    size: tuple[int, int], search: str, titled: bool
+) -> None:
+    t = Tester(app.make(State(tabs=(Ping(running=True, started=1.0),))), size, cmds=True)
+
+    lines = t.screen().splitlines()
+    row = next(line for line in lines if "icmpx" in line)
+
+    assert ("File" in row) is (size[1] == 24)
+    assert search in row
+    assert (app.VERSION in row) is titled
+    assert row.rstrip().endswith("● 1 running ◐")
+
+
+def test_the_sidebar_opens_a_tab_the_settings_and_the_keys() -> None:
+    t = drive(State(side=True))
+
+    for item, title in (("side-f2", "Settings: defaults"), ("side-f1", "previous tab")):
+        t.click(item)
+        assert title in t.screen()
+        t.press("esc")
+    t.click("side-alt+p")
+
+    assert [s.kind for s in t.model.tabs] == ["ping", "ping"]
+    assert t.focus == ("tabs", 1, "host")
+
+
 def test_the_names_switch_of_a_tab_turns_hop_names_off(fake: Callable[..., list[Any]]) -> None:
     fake(route, limit=3)
     t = drive(one(Mtr(host=TARGET)))
@@ -1103,9 +1170,92 @@ def test_clear_history_keeps_the_pins(tmp_path: Path) -> None:
     t = drive(m)
 
     t.press("alt+h")
+    assert t.dialog is not None
+    t.click("yes")
 
     assert (t.model.history, [e.target for e in t.model.saved]) == ((), ["b"])
     assert store.load(file, State()).history == ()
+
+
+def test_clear_history_asks_first_from_every_path_and_not_when_empty() -> None:
+    history = (Entry(target="192.0.2.1", when=1.0),)
+    t = drive(State(history=history))
+
+    t.press("alt+h", "esc")
+    assert (t.dialog, t.model.history) == (None, history)
+    t.press("ctrl+p")
+    t.type("clear history")
+    t.press("enter")
+    assert t.dialog is not None
+    assert t.model.history == history
+    assert app.SHORTCUTS["Clear history"] == app.CLEAR_HISTORY_KEY  # the menu item runs the same key
+
+    empty = drive()
+    empty.press("alt+h")
+    assert empty.dialog is None
+
+
+def _finished_ping(hosts: int) -> State:
+    names = tuple(f"192.0.2.{i}" for i in range(1, hosts + 1))
+    lines = tuple(tuple(Reply(h, n, addr=h, rtt=float(n), type=ECHO_REPLY) for n in range(3)) for h in names)
+    tallies = tuple((h, update.Tally(addr=h, stats=functools.reduce(Stats.add, line, Stats())))
+                    for h, line in zip(names, lines, strict=True))  # fmt: skip
+    return one(Ping(started=1.0, ended=2.0, target=" ".join(names), tallies=tallies, history=lines))
+
+
+@pytest.mark.parametrize(("width", "hosts", "error"), [(80, 1, ""), (80, 3, ""), (80, 5, ""), (60, 1, ""),
+                                                       (80, 3, "192.0.2.9: unreachable")])  # fmt: skip
+def test_a_short_terminal_shows_the_ping_chart_and_the_hosts_rows(width: int, hosts: int, error: str) -> None:
+    m = _finished_ping(hosts)
+    screen = Tester(app.make(m.set(tabs=(m.tool.set(error=error),))), (width, 24), cmds=True).screen()
+
+    rows = [line for line in screen.splitlines() if line.startswith("│ 192.0.2.")]
+
+    assert "rtt ms" in screen
+    assert "stdev" in screen or width < 80
+    assert len(rows) == min(hosts, 3)
+
+
+def test_a_short_terminal_shows_several_mtr_hops() -> None:
+    line = tuple(Reply("192.0.2.1", n, rtt=1.0, type=ECHO_REPLY) for n in range(3))
+    tally = update.Tally(addr="192.0.2.1", stats=functools.reduce(Stats.add, line, Stats()))
+    m = one(Mtr(started=1.0, ended=2.0, target="192.0.2.1", hops=(tally,) * 12, end=12, trail=line))
+    screen = Tester(app.make(m), (80, 24), cmds=True).screen()
+
+    assert "target rtt ms" in screen
+    assert screen.count("192.0.2.1  ") >= 5
+
+
+def test_the_keys_dialog_reaches_its_last_line_on_a_short_terminal() -> None:
+    t = Tester(
+        app.make(State(tabs=tuple(Ping(id=i, started=1.0) for i in range(MAX_TABS)), next_id=MAX_TABS)),
+        (80, 24),
+        cmds=True,
+    )
+
+    t.press("f1", "end")
+
+    assert "quit" in t.screen()
+
+
+@pytest.mark.parametrize("session", [LOCAL.set(opts=Opts(interval=Field("10"))), Mtr(host=TARGET)])
+def test_stop_closes_the_client_without_waiting_for_the_next_round(
+    fake: Callable[..., list[Any]], monkeypatch: pytest.MonkeyPatch, session: Any
+) -> None:
+    clients = fake()
+    monkeypatch.setattr(jobs, "MTR_INTERVAL", 10)
+    closed: list[list[bool]] = []
+
+    async def script(pilot: Any) -> None:
+        await pilot.press("ctrl+r")
+        await pilot.pause(0.3)  # the first round is over: the job waits for the next
+        await pilot.press("esc")
+        await pilot.pause(0.3)
+        closed.append([c.closed for c in clients])
+
+    app.make(one(session)).run(autopilot=script, headless=True)
+
+    assert closed == [[True]]
 
 
 def test_the_look_is_kept_when_the_settings_close(monkeypatch: pytest.MonkeyPatch) -> None:
