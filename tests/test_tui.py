@@ -392,6 +392,14 @@ def test_the_plus_follows_the_last_tab_and_every_close_mark_stays(
     assert len(t.model.tabs) == min(count + 1, MAX_TABS)
 
 
+@pytest.mark.parametrize("look", ["line", "box", "pill"])
+def test_the_plus_stays_whole_when_the_tabs_scroll(look: str) -> None:
+    tabs = tuple(Ping(id=i, target=f"192.0.2.{i}", started=1.0, ended=2.0) for i in range(MAX_TABS))
+    m = State(tabs=tabs, next_id=MAX_TABS, looks=(("tabs", look),), side=False)
+
+    assert "[+]" in Tester(app.make(m), (60, 30), cmds=True).screen()
+
+
 def test_closing_the_last_tab_leaves_a_fresh_ping() -> None:
     t = drive(one(Mtr(target="192.0.2.1", started=1.0)))
 

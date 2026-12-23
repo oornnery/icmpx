@@ -400,7 +400,7 @@ wheels = [
 
 [[package]]
 name = "icmpx"
-version = "0.2.6"
+version = "0.2.7"
 source = { editable = "." }
 dependencies = [
     { name = "tuitela" },
@@ -426,7 +426,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "pyardor", extras = ["qt"], marker = "python_full_version >= '3.14' and extra == 'desktop'", specifier = ">=0.0.43" },
-    { name = "tuitela", specifier = ">=0.3.2" },
+    { name = "tuitela", specifier = ">=0.3.8" },
 ]
 provides-extras = ["desktop"]
 
@@ -1251,11 +1251,11 @@ wheels = [
 
 [[package]]
 name = "tuitela"
-version = "0.3.2"
+version = "0.3.8"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7c/df/0418c2e140719c1bc27cf2408f3e06e3594db874fbe00961f7f0de6fd0c0/tuitela-0.3.2.tar.gz", hash = "sha256:d397ceeac35e40bd622165bb54af0be772748082d55c08e9f111fdbf69d15230", size = 488625, upload-time = "2026-11-28T03:55:33.935Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/90/65/87ba06df03de970f0a334205d776d3905b271c91d5d65975fe2bfa9aa2c0/tuitela-0.3.8.tar.gz", hash = "sha256:63f6a948dceb442e73523ff41a3b54f1e7d1d7f600264dece51af63f703cde67", size = 521773, upload-time = "2026-12-23T00:03:32.892Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/27/5b/a87235cb4822d311f8c30218989122e897888d743d8b05d481ad806bcdc7/tuitela-0.3.2-py3-none-any.whl", hash = "sha256:9ff78ae6d38e18c6d29982924bd5903e71ad752e5035000a3eb800b15c81b132", size = 546041, upload-time = "2026-11-28T03:55:32.541Z" },
+    { url = "https://files.pythonhosted.org/packages/d5/d1/d63eabd8227463c6eeda2347d7091438f22822b48709f325e20eab0cb132/tuitela-0.3.8-py3-none-any.whl", hash = "sha256:9167f0d88a5b8f98a18b0f86562a78bd121a4fc83ce111779080ac96c14e809c", size = 580337, upload-time = "2026-12-23T00:03:31.107Z" },
 ]
 
 [[package]]
