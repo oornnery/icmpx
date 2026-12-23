@@ -4,9 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.9] - 2026-12-23
+
 ### Added
 
 - `icmpx ping` in a terminal: the trend of the latest 40 replies, under them.
+
+### Documentation
+
+- An architecture page with diagrams, in English and Portuguese.
+- README: command line examples with their output, and how to use the builds that need no Python.
 
 ## [0.2.8] - 2026-12-23
 
