@@ -94,7 +94,7 @@ icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 
 No terminal, `trace` e `mtr` preenchem uma tabela abaixo do prompt conforme as respostas chegam e a deixam ali: o que
 estava na tela continua. Com a saída redirecionada, o `trace` imprime uma linha por salto e o `mtr`, a tabela final.
-`ctrl+c` encerra antes.
+`ctrl+c` encerra antes. O `ping` imprime uma linha por resposta e, no terminal, mantém embaixo a tendência das últimas.
 
 `-c` número de pings ou de rodadas do MTR, `-i` segundos entre eles, `-s` bytes de carga útil, `-W` timeout em
 segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS reverso.
@@ -106,6 +106,7 @@ $ icmpx ping 1.1.1.1 -c 3
 1.1.1.1 seq=1 ttl=53 rtt=3.71 ms
 1.1.1.1 seq=2 ttl=53 rtt=4.68 ms
 1.1.1.1 seq=3 ttl=53 rtt=3.61 ms
+Trend  ▇█▇
 3 sent, 3 received, 0% loss, min/avg/max/stdev = 3.61/4.00/4.68/0.59 ms
 ```
 

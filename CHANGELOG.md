@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `icmpx ping` in a terminal: the trend of the latest 40 replies, under them.
+
 ## [0.2.8] - 2026-12-23
 
 ### Added

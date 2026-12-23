@@ -92,6 +92,7 @@ icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 
 In a terminal, `trace` and `mtr` fill a table in below the prompt as the answers come, and leave it there: what was
 on screen stays. Piped, `trace` prints a line per hop and `mtr` its final table. `ctrl+c` stops early.
+`ping` prints a line per reply and, in a terminal, keeps the trend of the latest ones under them.
 
 `-c` pings or MTR rounds, `-i` seconds between them, `-s` payload bytes, `-W` timeout in seconds,
 `-m` maximum hops, `-n` skips reverse DNS.
@@ -103,6 +104,7 @@ $ icmpx ping 1.1.1.1 -c 3
 1.1.1.1 seq=1 ttl=53 rtt=3.71 ms
 1.1.1.1 seq=2 ttl=53 rtt=4.68 ms
 1.1.1.1 seq=3 ttl=53 rtt=3.61 ms
+Trend  ▇█▇
 3 sent, 3 received, 0% loss, min/avg/max/stdev = 3.61/4.00/4.68/0.59 ms
 ```
 

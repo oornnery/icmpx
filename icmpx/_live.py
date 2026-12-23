@@ -6,12 +6,12 @@ import math
 from functools import partial
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar, cast
 
-from tuitela import App, AppKeys, Model, Quit, Resize, Row, Sparkline, Spinner, Table, Text, Update, fx
+from tuitela import App, AppKeys, Model, Quit, Resize, Row, Sparkline, Spinner, Table, Text, Update, fx, render
 
 from ._mtr import MAX_TRAIL, TIMES, Mtr, label
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Collection, Generator, Iterator
 
     from ._models import Hop
 
@@ -131,6 +131,15 @@ def _loss(percent: float) -> Text:
     return Text(f"{percent:.0f}%", style="$error" if percent == 100 else "$warning" if percent else None)
 
 
+def _spark(rtts: Collection[float | None], **layout: Any) -> Sparkline:
+    return Sparkline([math.nan if v is None else v for v in rtts], **layout)
+
+
+def trend(rtts: Collection[float | None]) -> str:
+    """The MTR table's trend as plain text: a bar per reply, a gap for a lost one."""
+    return render(_spark(rtts), len(rtts), 1).lines()[0]
+
+
 def mtr_sheet(mtr: Mtr, width: int, *, count: int) -> Sheet:
     trend = width >= TREND_FROM
     columns = (
@@ -141,7 +150,7 @@ def mtr_sheet(mtr: Mtr, width: int, *, count: int) -> Sheet:
     )
     rows = []
     for ttl, hop in mtr.hops:
-        spark = Sparkline([math.nan if v is None else v for v in hop.trail], width=MAX_TRAIL)
+        spark = _spark(hop.trail, width=MAX_TRAIL)
         cells = (_loss(hop.stats.loss), str(hop.stats.sent), *hop.times, *((spark,) * trend))
         rows.append((ttl, hop.addr, hop.host, cells))
     reached = f" · target at hop {mtr.end}" if mtr.end is not None else ""
