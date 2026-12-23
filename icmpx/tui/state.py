@@ -27,18 +27,23 @@ MAX_TIMEOUT = 10.0  # seconds; a probe blocks Stop for this long
 MAX_PAYLOAD = 65499  # bytes: the largest IPv4 echo payload with a 20-byte IP header
 MAX_HISTORY = 50  # runs kept in the history panel and the saved file
 MAX_SAVED = 50  # pinned targets, as the desktop app
-# the look options that fit this app, as tuitela's look accepts them: (key, label, options)
-LOOKS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("border", "Panel borders", ("square", "rounded", "double", "heavy", "ascii", "dashed", "dotted")),
-    ("tabs", "Tabs", ("line", "box", "pill")),
-    ("input", "Inputs", ("box", "plain", "underline", "filled")),
-    ("grid", "Table lines", ("header", "none", "lines", "full", "rounded")),
-    ("colors", "Color depth", ("truecolor", "256", "16", "none")),
+# the Look dialog, after the theme: (key, label, options, what it changes)
+LOOKS: tuple[tuple[str, str, tuple[str | bool, ...], str], ...] = (
+    ("border", "Borders", ("square", "rounded", "double", "heavy", "ascii", "dashed", "dotted"), "panels and dialogs"),
+    ("solid", "Solid", (False, True), "blocks of color: buttons, switches, the footer"),
+    ("tabs", "Tabs", ("line", "box", "pill"), "the tabs of the runs"),
+    ("input", "Inputs", ("box", "plain", "underline", "filled"), "the target and the options"),
+    ("grid", "Table lines", ("header", "none", "lines", "full", "rounded"), "the results"),
+    ("spinner", "Spinner", ("dots", "line", "arc", "circle", "bounce", "grow", "pulse", "clock"), "a run in progress"),
+    ("icons", "Icons", ("large", "small"), "the folded sidebar"),
+    ("space", "Spacing", ("roomy", "compact"), "the margin and the blank rows of a tall terminal"),
+    ("colors", "Color depth", ("truecolor", "256", "16", "none"), "how many colors the terminal gets, for this run"),
 )
-KEPT_LOOKS = ("border", "tabs", "input", "grid")  # the color depth follows the terminal, so it is not kept
-WIDE = 120  # columns of the page (the panel left out) from which the chart sits beside the table
+OWN_LOOKS = ("icons", "space")  # drawn by this app; the others are tuitela's
+KEPT_LOOKS = tuple(key for key, *_ in LOOKS if key != "colors")  # the color depth follows the terminal
+WIDE = 118  # columns of the page (the sidebar and the margin left out) from which the chart sits beside the table
 SHORT_HEIGHT = 30  # rows under which the menu and the header share one and the results give up their spare rows
-SIDE_MIN = 120  # columns from which the history panel shows unless toggled
+SIDE_MIN = 120  # columns from which the sidebar shows unless toggled, and then folds to its icons
 # (option, label, type, lowest, highest): the settings dialog and each tab's options are checked against these
 LIMITS: tuple[tuple[str, str, type, float, float], ...] = (
     ("timeout", "timeout (s)", float, MIN_TIMEOUT, MAX_TIMEOUT),
@@ -225,11 +230,26 @@ class State(Model):
     saved: tuple[Entry, ...] = ()
     store: str = ""  # the file history, saved targets, settings and theme are kept in ("": none, as in tests)
     theme: str = ""  # picked with ctrl+t ("": the library's)
-    looks: tuple[tuple[str, str], ...] = ()  # the Look settings kept between runs: (key, value), keys of KEPT_LOOKS
+    looks: tuple[
+        tuple[str, str | bool], ...
+    ] = ()  # the Look settings kept between runs: (key, value), keys of KEPT_LOOKS
+
+    @property
+    def big_icons(self) -> bool:
+        return dict(self.looks).get("icons") != "small"
+
+    @property
+    def compact(self) -> bool:
+        return dict(self.looks).get("space") == "compact"
 
     @property
     def side_open(self) -> bool:
         return self.side if self.side is not None else self.width >= SIDE_MIN
+
+    @property
+    def rail_open(self) -> bool:
+        """The sidebar folded to its icons; a small terminal hides it whole."""
+        return not self.side_open and self.width >= SIDE_MIN and self.height >= SHORT_HEIGHT
 
     @property
     def tool(self) -> Session:

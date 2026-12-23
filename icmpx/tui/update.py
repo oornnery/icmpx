@@ -10,7 +10,7 @@ import time
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from tuitela import Key, fx, look, remove_at, set_at
+from tuitela import Key, fx, remove_at, set_at
 
 from icmpx._models import TIME_EXCEEDED
 
@@ -24,6 +24,7 @@ from .state import (
     MAX_SAVED,
     MAX_TABS,
     NAMES,
+    OWN_LOOKS,
     TOOLS,
     Entry,
     Kept,
@@ -209,16 +210,28 @@ def clear(m: State) -> Result:
 
 def applied(m: State, prefs: Prefs | None = None) -> Result:
     """The settings dialog closed: Save gives the new Prefs (new tabs start from them), esc or Cancel gives None.
-    The open tabs keep the options typed in them. The Look applies as it changes, so it is kept either way."""
-    looks = tuple((key, str(getattr(look, key))) for key in KEPT_LOOKS)
-    if prefs is None and looks == m.looks:
+    The open tabs keep the options typed in them."""
+    if prefs is None:
         return m
-    m = m.set(prefs=prefs or m.prefs, looks=looks)
+    m = m.set(prefs=prefs)
     return m, persist(m)
+
+
+def restyled(m: State, change: Any) -> Result:
+    """A row of the Look dialog changed: it applies at once, and `kept` writes them all when the dialog closes."""
+    if change.key == "theme":
+        m = m.set(theme=change.value)
+    elif change.key in KEPT_LOOKS:
+        m = m.set(looks=tuple((dict(m.looks) | {change.key: change.value}).items()))
+    return m if change.key in OWN_LOOKS else (m, fx.look(**{change.key: change.value}))
 
 
 def themed(m: State, name: str) -> Result:
     m = m.set(theme=name)
+    return m, persist(m)
+
+
+def kept(m: State) -> Result:
     return m, persist(m)
 
 

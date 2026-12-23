@@ -21,6 +21,7 @@ from tuitela import (
     ListGroup,
     Panel,
     Row,
+    Rule,
     Select,
     Spacer,
     Spinner,
@@ -70,10 +71,25 @@ PING_CHROME = 15  # rows of a short terminal that are neither the chart's panel 
 MIN_CHART_PANEL = 5  # its border, the legend and two rows of lines
 LINE_COLORS = ("$primary", "$success", "$warning", "$error", "$secondary")  # one per pinged host, in turn
 BARS_WIDTH = 22  # columns of the average-latency bars beside the MTR table
-SIDE_CHART_WIDTH = 34  # columns of the MTR chart and bars beside the hop table on a wide screen
+SIDE_CHART_WIDTH = 31  # columns of the MTR chart and bars beside the hop table on a wide screen
 HOSTNAME_WIDTH = 20  # longer MTR hostnames are cut: the whole hop row fits in 110 columns
 REPORT_SIZE = (120, 36)  # columns and rows of the SVG of a report
 SIDE_WIDTH = 38  # columns of the sidebar
+RAIL_WIDTH = 9  # and folded to its icons: 5 columns, their margins and the border
+MARK = "▀▄ ▄▀\n▄▀ ▀▄"  # an x
+# of the folded sidebar: (name, key, the small icon, the large one: 5 by 4 pixels, two in each cell)
+RAIL = (
+    ("New Ping", "alt+p", "∿", "  ▄ █\n█ █ █"),
+    ("New Traceroute", "alt+t", "→", "▀█▄  \n  ▀█▄"),
+    ("New MTR", "alt+m", "≡", "▀ ▀▀▀\n▀ ▀▀▀"),
+    ("History", "ctrl+b", "↺", "▄█▀█▄\n▀█▄▄▀"),
+)
+PINNED = (  # at the bottom of the sidebar, open or folded
+    ("Theme", "ctrl+t", "◐", "▄█▀  \n▀█▄▄▀"),
+    ("Look", "f3", "✦", "▄▄█▄▄\n▄▀▀▀▄"),
+    ("Settings", "f2", "⚙", "▀█▀▀▀\n▀▀▀█▀"),
+    ("Keys", "f1", "?", " ▀▀█ \n  ▄  "),
+)
 PANEL_CHROME = 4  # columns a panel's border and padding take
 TOOL_WIDTH = 18  # the tool box: its border, the longest name and the select's arrow
 BOX_CHROME = 6  # columns a boxed field adds to its label: the corners and the spaces around the title
@@ -371,8 +387,28 @@ def _side_item(label: str, key: str) -> Clickable:
     )
 
 
-def _side(m: State) -> Panel:
-    """New tab, the pinned targets and the recent runs, and at the bottom Settings and Keys."""
+def _brand(version: str) -> Row:
+    name = Col(Text("ICMPX", style="bold $primary"), Text(version, style="$muted"))
+    return Row(Text(MARK, style="$primary", wrap=False), name, gap=2)
+
+
+def _icon(big: bool, name: str, key: str, small: str, large: str, style: str | None = None) -> Clickable:
+    text = Text(large if big else f"  {small}  ", style=style, wrap=False)
+    return Clickable(text, on_click=press, value=key, tip=f"{name} ({key})", key=f"rail-{key}")
+
+
+def rail(m: State) -> Panel:
+    """The sidebar folded: an icon for each new tab and the history, and at the bottom the theme, Look, Settings
+    and Keys."""
+    mark = Text(MARK, style="$primary", wrap=False)
+    icons = Col(*(_icon(m.big_icons, *x) for x in RAIL), gap=1)
+    pinned = Col(*(_icon(m.big_icons, *x, "$muted") for x in PINNED), gap=1)
+    return Panel(Col(mark, Rule(), icons, Spacer(), pinned), width=RAIL_WIDTH)
+
+
+def sidebar(m: State, version: str = "") -> Panel:
+    """New tab, the pinned targets and the recent runs, and at the bottom `PINNED`. With a `version`, the
+    name is over them."""
     items: list[Any] = []
     if m.saved:
         items += [ListGroup("Saved"), *m.saved]
@@ -380,8 +416,9 @@ def _side(m: State) -> Panel:
         items += [ListGroup("")] * bool(items) + [ListGroup("Recent"), *m.history]
     empty = "no runs yet (alt+s pins one)"
     history = List(tuple(items), render=entry_line, on_pick=open_entry, empty=empty, key="history", grow=1)
-    pinned = _side_item("  Settings", "f2"), _side_item("  Keys", "f1")
-    return Panel(Col(_side_item("+ New tab", "alt+p"), Text(" "), history, *pinned), width=SIDE_WIDTH)
+    top = (_brand(version), Rule()) if version else ()
+    pinned = Rule(), *(_side_item(f"{icon} {name}", key) for name, key, icon, _ in PINNED)
+    return Panel(Col(*top, _side_item("+ New tab", "alt+p"), Text(" "), history, *pinned), width=SIDE_WIDTH)
 
 
 def footer(m: State) -> tuple[tuple[str, str], ...]:
@@ -393,7 +430,7 @@ def footer(m: State) -> tuple[tuple[str, str], ...]:
     return ("enter", "start"), ("ctrl+o", "tool"), ("ctrl+b", "history"), ("f10", "menu")
 
 
-def _tabs(m: State, width: int) -> Tabs:
+def tabs(m: State, width: int) -> Tabs:
     """The tabs over the open one's page, and after the last a `+`: a new Ping tab, as the desktop's."""
     room = min(MAX_LABEL, max(1, (width - 2 - PLUS_WIDTH) // len(m.tabs) - TAB_CHROME))
     labels = [s.label(room) for s in m.tabs]
@@ -403,6 +440,6 @@ def _tabs(m: State, width: int) -> Tabs:
 
 
 def view(m: State) -> Iterator[Any]:
-    tabs = _tabs(m, m.width - (SIDE_WIDTH + 1 if m.side_open else 0))
-    yield Row(_side(m), tabs, gap=1, grow=1) if m.side_open else tabs
+    page = tabs(m, m.width - (SIDE_WIDTH + 1 if m.side_open else 0))
+    yield Row(sidebar(m), page, gap=1, grow=1) if m.side_open else page
     yield Footer(footer(m))

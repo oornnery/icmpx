@@ -1,13 +1,13 @@
-"""The settings dialog: probe values checked on Save, and the library's look applied live."""
+"""The settings dialog, its probe values checked on Save, and the Look dialog, applied live."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from tuitela import Button, Field, Input, Modal, Model, Row, Setting, Spacer, Switch, Text, fx, look
+from tuitela import THEMES, Button, Field, Input, Modal, Model, Row, Setting, Spacer, Switch, Text, fx, look
 
 from .state import LIMITS, LOOKS, NUMBER, Prefs, check
-from .update import applied
+from .update import applied, kept, restyled
 
 DIALOG_WIDTH = 56
 
@@ -48,22 +48,12 @@ def set_dns(d: Draft, on: bool) -> Draft:
     return d.set(dns=on)
 
 
-def restyled(d: Draft, change: Any) -> Any:
-    return d, fx.look(**{change.key: change.value})
-
-
-def open_look(d: Draft) -> Any:
-    items = [Setting(key, label, getattr(look, key), options=options) for key, label, options in LOOKS]
-    return d, fx.settings(items, title="Look", on_change=restyled)
-
-
 def dialog(d: Draft) -> Modal:
     return Modal(
         *(Input(getattr(d, key), label=label, on_submit=save) for key, label, *_ in LIMITS),
         Switch(d.dns, "resolve hop names (traceroute, MTR)", on_change=set_dns),
         Text(d.error or " ", style="$error"),
         Row(
-            Button("Look…", on_click=open_look, key="look"),
             Spacer(),
             Button("Cancel", on_click=cancel, key="cancel"),
             Button("Save", on_click=save, variant="primary", key="save"),
@@ -72,6 +62,16 @@ def dialog(d: Draft) -> Modal:
         title="Settings: defaults for new tabs",
         width=DIALOG_WIDTH,
     )
+
+
+def open_look(m: Any) -> Any:
+    """The theme, the style of the components, the icons and the spacing; each change shows on the screen behind."""
+    own = {"icons": "large" if m.big_icons else "small", "space": "compact" if m.compact else "roomy"}
+    items = [Setting("theme", "Theme", look.theme.name, options=tuple(THEMES), help="the colors")]
+    for key, label, options, text in LOOKS:
+        now = own[key] if key in own else getattr(look, key)
+        items.append(Setting(key, label, now, options=() if isinstance(now, bool) else options, help=text))
+    return m, fx.settings(items, title="Look", on_change=restyled, on_close=kept)
 
 
 def open_settings(m: Any) -> Any:

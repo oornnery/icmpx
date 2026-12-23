@@ -138,8 +138,8 @@ An MTR while it runs:
 
 Ping, Traceroute and MTR in tabs that run side by side. Each tab has a request bar (tool, target, its own
 options, Start), a status line, a chart and a table. The header has the sidebar button, the command palette,
-how many tabs are running and the theme picker. The sidebar has New tab, pinned targets, recent runs, Settings
-and Keys. Settings, theme and history are kept between runs. Built on [tuitela](https://pypi.org/project/tuitela/).
+how many tabs are running and the theme picker. The sidebar has New tab, pinned targets, recent runs, Theme,
+Look, Settings and Keys; in a terminal of 120 columns by 30 rows or more it folds to icons. Settings, theme, look and history are kept between runs. Built on [tuitela](https://pypi.org/project/tuitela/).
 
 | Key                     | Action                                                    |
 | ----------------------- | --------------------------------------------------------- |
@@ -151,7 +151,7 @@ and Keys. Settings, theme and history are kept between runs. Built on [tuitela](
 | `alt+w`                 | close the tab                                             |
 | `alt+1`..`9`            | go to a tab                                               |
 | `ctrl+pgdn` `ctrl+pgup` | next or previous tab                                      |
-| `ctrl+b`                | sidebar; `enter` opens the results of a recent run        |
+| `ctrl+b`                | open or fold the sidebar; `enter` opens a recent run      |
 | `alt+s`                 | pin or unpin the target                                   |
 | `alt+h`                 | clear the history                                         |
 | `ctrl+s`                | save a report of the last run (`.txt`, `.csv` and `.svg`) |
@@ -160,7 +160,8 @@ and Keys. Settings, theme and history are kept between runs. Built on [tuitela](
 | `ctrl+p`                | command palette                                           |
 | `ctrl+t`                | theme picker                                              |
 | `f1`                    | keys                                                      |
-| `f2`                    | settings: the defaults of a new tab, and the look         |
+| `f2`                    | settings: the defaults of a new tab                       |
+| `f3`                    | look: theme, borders, tabs, inputs, icon size, spacing    |
 | `ctrl+q`, `ctrl+c`      | quit                                                      |
 
 ## Desktop UI

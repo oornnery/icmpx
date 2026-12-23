@@ -1,10 +1,10 @@
 [project]
 name = "icmpx"
-version = "0.2.9"
+version = "0.2.10"
 description = "A simple ICMP library for Python"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["tuitela>=0.3.8"]
+dependencies = ["tuitela>=0.3.10"]
 authors = [
     {name = "oornnery"}
 ]
