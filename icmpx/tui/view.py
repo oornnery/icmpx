@@ -435,7 +435,7 @@ def tabs(m: State, width: int) -> Tabs:
     room = min(MAX_LABEL, max(1, (width - 2 - PLUS_WIDTH) // len(m.tabs) - TAB_CHROME))
     labels = [s.label(room) for s in m.tabs]
     plus = Button("+", on_click=partial(new_tab, kind="ping"), variant="primary", key="new-tab", width=PLUS_WIDTH)
-    style = "line" if look.tabs == "box" and not _boxed(m) else None  # None: the look picked in Settings
+    style = "line" if look.tabs == "box" and not _boxed(m) else None  # None: the one picked in Look
     return Tabs(labels, m.tab, look=style, on_change=set_tab, on_close=close_tab, body=_page(m), trailing=plus, grow=1)
 
 
