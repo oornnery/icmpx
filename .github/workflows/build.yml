@@ -53,6 +53,8 @@ jobs:
       - run: uv run --with pyinstaller pyinstaller --noconfirm packaging/icmpx.spec
       - name: Smoke test
         run: dist/icmpx/icmpx.exe ping 127.0.0.1 -c 1
+      - name: No Qt in the bundle (the window is WebView2)
+        run: test -z "$(find dist/icmpx -iname 'Qt6*' -o -iname 'PySide6*')"
       - name: Portable archive
         run: 7z a "icmpx-$(uv version --short)-windows-x86_64.zip" ./dist/icmpx
       - name: Installer
@@ -60,7 +62,7 @@ jobs:
           dotnet tool install --global wix --version 5.0.2
           wix build packaging/icmpx.wxs -d "Version=$(uv version --short)" -d "Source=$(cygpath -w "$PWD/dist/icmpx")" -o "icmpx-$(uv version --short)-x86_64.msi"
           # the installer holds the whole bundle: a small file means nothing was harvested
-          test "$(stat -c %s icmpx-*.msi)" -gt 50000000
+          test "$(stat -c %s icmpx-*.msi)" -gt 15000000
       - uses: actions/upload-artifact@v4
         with:
           name: windows
