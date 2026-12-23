@@ -10,7 +10,7 @@
 Ping e traceroute ICMP para Python no Linux, Windows e macOS. Funções simples para scripts, um `Client`
 para laços de medição, e uma linha de comando com interface de terminal e interface desktop.
 
-Este documento é a versão em português. A versão em inglês está em [README.md](README.md).
+[English](README.md) · [Arquitetura](docs/architecture-PT-BR.md)
 
 ![A interface desktop no tema escuro, depois de um ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui.png)
 
@@ -41,6 +41,18 @@ pip install 'icmpx[desktop]'
 ```
 
 Requer Python 3.11 ou mais novo.
+
+### Sem Python
+
+A [última release](https://github.com/oornnery/icmpx/releases/latest) tem versões de 64 bits com tudo dentro,
+inclusive a interface desktop:
+
+| Sistema | Arquivo     | Como usar                                                                                           |
+| ------- | ----------- | --------------------------------------------------------------------------------------------------- |
+| Windows | `.msi`      | instala a interface desktop, com atalho no menu Iniciar                                             |
+| Windows | `.zip`      | pasta portátil: `icmpx-gui.exe` é a interface desktop e `icmpx.exe`, a linha de comando             |
+| Linux   | `.AppImage` | `chmod +x` e execute: abre a interface desktop; com argumentos (`ping 1.1.1.1`), a linha de comando |
+| Linux   | `.tar.gz`   | pasta portátil: `icmpx-gui` é a interface desktop e `icmpx`, a linha de comando                     |
 
 ## Início rápido
 
@@ -94,7 +106,8 @@ icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 
 No terminal, `trace` e `mtr` preenchem uma tabela abaixo do prompt conforme as respostas chegam e a deixam ali: o que
 estava na tela continua. Com a saída redirecionada, o `trace` imprime uma linha por salto e o `mtr`, a tabela final.
-`ctrl+c` encerra antes. O `ping` imprime uma linha por resposta e, no terminal, mantém embaixo a tendência das últimas.
+O `ping` imprime uma linha por resposta e, no terminal, mantém embaixo a tendência das últimas. `ctrl+c` encerra
+antes.
 
 `-c` número de pings ou de rodadas do MTR, `-i` segundos entre eles, `-s` bytes de carga útil, `-W` timeout em
 segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS reverso.
@@ -107,7 +120,7 @@ $ icmpx ping 1.1.1.1 -c 3
 1.1.1.1 seq=2 ttl=53 rtt=4.68 ms
 1.1.1.1 seq=3 ttl=53 rtt=3.61 ms
 Trend  ▇█▇
-3 sent, 3 received, 0% loss, min/avg/max/stdev = 3.61/4.00/4.68/0.59 ms
+3 sent, 3 received, 0% loss, min/avg/max/stdev = 3.61/4.00/4.68/0.48 ms
 ```
 
 Um trace com a saída redirecionada:
@@ -225,6 +238,8 @@ Se nenhuma das duas funcionar, a biblioteca levanta `SocketPermissionError`.
 `Client(privileged=True)` pula o ping socket e usa sempre raw socket.
 
 ## Desenvolvimento
+
+[Arquitetura](docs/architecture-PT-BR.md) explica como o código é dividido e como uma sonda funciona.
 
 ```bash
 uv sync                  # instala as dependências, inclusive o grupo dev
