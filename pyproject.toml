@@ -1,6 +1,6 @@
 [project]
 name = "icmpx"
-version = "0.2.10"
+version = "0.2.11"
 description = "A simple ICMP library for Python"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,8 +25,8 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# pyardor needs Python 3.14 (t-strings); its qt extra gives Linux a window without WebKitGTK.
-desktop = ["pyardor[qt]>=0.0.43; python_version >= '3.14'"]
+# pyardor needs Python 3.14 (t-strings); it brings Qt on Linux only.
+desktop = ["pyardor>=0.0.51; python_version >= '3.14'"]
 
 [project.scripts]
 icmpx = "icmpx.__main__:main"

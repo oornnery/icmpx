@@ -4,11 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-23
+
 ### Added
 
 - Python 3.15, tested on Linux and Windows.
 - Arch Linux package `icmpx-bin` (`packaging/aur/PKGBUILD`) and winget package `oornnery.icmpx`, from the files of the
   GitHub release.
+
+### Changed
+
+- The Windows `.msi` and `.zip` have about a tenth of the size: they no longer carry Qt, which only the Linux window uses.
+- The desktop extra needs `pyardor>=0.0.51`.
 
 ### Documentation
 
