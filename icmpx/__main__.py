@@ -6,17 +6,18 @@ import argparse
 import socket
 import sys
 import time
-from functools import cache
+from contextlib import suppress
+from functools import partial
+from itertools import accumulate
 from typing import TYPE_CHECKING
 
-from . import Client, Reply, Stats, resolve, reverse_dns
-from ._models import DEST_UNREACHABLE
+from . import Client, Hop, Stats, resolve
+from ._mtr import Mtr, rounds, text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-_MTR_TIMES = ("Last", "Avg", "Best", "Worst", "StDev")
-_ALT_SCREEN_ON, _ALT_SCREEN_OFF, _CLEAR = "\x1b[?1049h", "\x1b[?1049l", "\x1b[H\x1b[J"
+PROBES = 3  # per hop of a trace
 
 
 def _ping(args: argparse.Namespace) -> int:
@@ -26,7 +27,7 @@ def _ping(args: argparse.Namespace) -> int:
             for _ in range(args.count):
                 reply = client.ping(args.host, 1, size=args.size)[0]
                 stats = stats.add(reply)
-                print(reply)
+                print(reply, flush=True)
                 if stats.sent < args.count:
                     time.sleep(args.interval)
         except KeyboardInterrupt:
@@ -35,77 +36,55 @@ def _ping(args: argparse.Namespace) -> int:
     return 0 if stats.received else 1
 
 
+def _on_terminal() -> bool:
+    return all(stream.isatty() for stream in (sys.stdin, sys.stdout))
+
+
+def _title(host: str, addr: str) -> str:
+    return addr if host == addr else f"{host} ({addr})"
+
+
 def _trace(args: argparse.Namespace) -> int:
-    with Client(timeout=args.timeout) as client:
-        hops = client.traceroute(args.host, max_hops=args.max_hops, resolve_dns=not args.no_dns)
-    for hop in hops:
-        print(hop)
+    addr = resolve(args.host)
+    steps = _hops(addr, args)
+    hops: tuple[Hop, ...] = ()
+    shown = _on_terminal()
+    if shown:
+        from ._live import follow, trace_sheet
+
+        shots = accumulate(steps, lambda seen, hop: (*seen, hop), initial=hops)
+        hops, shown = follow(_title(args.host, addr), shots, hops, partial(trace_sheet, probes=PROBES))
+        steps = iter(hops)
+    if not shown:
+        printed: list[Hop] = []
+        with suppress(KeyboardInterrupt):
+            for hop in steps:
+                print(hop, flush=True)
+                printed.append(hop)
+        hops = tuple(printed)
     return 0 if hops and any(r.ok for r in hops[-1].replies) else 1
 
 
-def _ms(value: float | None) -> str:
-    return f"{'-' if value is None else f'{value:.1f}':>7}"
-
-
-@cache  # one lookup per address, not one per round
-def _named(addr: str) -> str:
-    host = reverse_dns(addr)
-    return addr if host is None else f"{host} ({addr})"
-
-
-def _mtr_table(hops: dict[int, tuple[str, Stats]]) -> str:
-    width = max([len(name) for name, _ in hops.values()], default=4)
-    lines = [f"{'':>2}  {'Host':<{width}}  {'Loss':>5}  {'Sent':>4}" + "".join(f"{c:>7}" for c in _MTR_TIMES)]
-    for ttl, (name, s) in sorted(hops.items()):
-        times = "".join(map(_ms, (s.last, s.avg, s.min, s.max, s.stdev)))
-        lines.append(f"{ttl:>2}  {name:<{width}}  {s.loss:>4.0f}%  {s.sent:>4}{times}")
-    return "\n".join(lines)
-
-
-def _mtr_round(
-    client: Client, addr: str, end: int | None, args: argparse.Namespace, hops: dict[int, tuple[str, Stats]]
-) -> Iterator[tuple[int, Reply]]:
-    """One probe per hop, counted in `hops` and yielded. `end` is the TTL where the target answered before."""
-    for ttl in range(1, args.max_hops + 1):
-        reply = client.probe(addr, ttl=ttl, size=args.size)
-        name, stats = hops.get(ttl, ("*", Stats()))
-        if reply.addr is not None:
-            name = reply.addr if args.no_dns else _named(reply.addr)
-        hops[ttl] = name, stats.add(reply)
-        if reply.ok:
-            for deeper in [t for t in hops if t > ttl]:  # probed while the target was silent
-                del hops[deeper]
-        yield ttl, reply
-        if reply.ok or reply.type == DEST_UNREACHABLE or (ttl == end and reply.timeout):
-            return
+def _hops(addr: str, args: argparse.Namespace) -> Iterator[Hop]:
+    with Client(timeout=args.timeout) as client:
+        yield from client.hops(addr, max_hops=args.max_hops, probes=PROBES, resolve_dns=not args.no_dns)
 
 
 def _mtr(args: argparse.Namespace) -> int:
     addr = resolve(args.host)
-    hops: dict[int, tuple[str, Stats]] = {}
-    end: int | None = None
-    live = sys.stdout.isatty()
-    if live:
-        print(_ALT_SCREEN_ON, end="")
-    try:
-        with Client(timeout=args.timeout) as client:
-            for i in range(args.count):
-                started = time.monotonic()
-                for ttl, reply in _mtr_round(client, addr, end, args, hops):
-                    if reply.ok:
-                        end = ttl
-                    if live:
-                        title = f"{args.host} ({addr})  round {i + 1}/{args.count}  ctrl+c stops"
-                        print(f"{_CLEAR}{title}\n\n{_mtr_table(hops)}", flush=True)
-                if i < args.count - 1:
-                    time.sleep(max(0.0, args.interval - (time.monotonic() - started)))
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if live:
-            print(_ALT_SCREEN_OFF, end="", flush=True)
-    print(_mtr_table(hops))
-    return 0 if end is not None else 1
+    steps = rounds(addr, args)
+    last, shown = Mtr(), _on_terminal()
+    if shown:
+        from ._live import follow, mtr_sheet
+
+        last, shown = follow(_title(args.host, addr), steps, last, partial(mtr_sheet, count=args.count))
+    else:
+        with suppress(KeyboardInterrupt):
+            for shot in steps:
+                last = shot
+    if not shown:
+        print(text(last))
+    return 0 if last.end is not None else 1
 
 
 def _tui(_: argparse.Namespace) -> int:
