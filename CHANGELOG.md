@@ -14,7 +14,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- The Windows `.msi` and `.zip` have about a tenth of the size: they no longer carry Qt, which only the Linux window uses.
+- The Windows `.msi` goes from 197 MB to 26 MB and the `.zip` from 228 MB to 27 MB: they no longer carry Qt, which only
+  the Linux window uses.
 - The desktop extra needs `pyardor>=0.0.51`.
 
 ### Documentation
