@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Python 3.15, tested on Linux and Windows.
+
+### Documentation
+
+- `DESIGN.md`: the rules of the terminal and desktop interfaces, in English and Portuguese.
+
 ## [0.2.10] - 2026-12-23
 
 ### Added
