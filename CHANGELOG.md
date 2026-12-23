@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- `icmpx mtr HOST`: loss and latency of every hop on the command line, live in a terminal, with the final table left
+  there or sent to a pipe.
+
 ## [0.2.6] - 2026-12-22
 
 ### Changed
