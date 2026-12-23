@@ -9,14 +9,12 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from tuitela import (
-    Align,
     BarChart,
     Button,
     Col,
     Footer,
     Help,
     Input,
-    Layers,
     LineChart,
     List,
     ListGroup,
@@ -361,15 +359,12 @@ def footer(m: State) -> tuple[tuple[str, str], ...]:
     return ("enter", "start"), ("ctrl+o", "tool"), ("ctrl+b", "history"), ("f10", "menu"), ("ctrl+p", "commands")
 
 
-def _tabs(m: State, width: int) -> Layers:
-    """The tabs over the open one's page, and after the last a `+`: a new Ping tab, as the desktop's.
-    Tabs has no place for it and its line spans the page, so the `+` is drawn over that row."""
+def _tabs(m: State, width: int) -> Tabs:
+    """The tabs over the open one's page, and after the last a `+`: a new Ping tab, as the desktop's."""
     room = min(MAX_LABEL, max(1, (width - 2 - PLUS_WIDTH) // len(m.tabs) - TAB_CHROME))
     labels = [s.label(room) for s in m.tabs]
-    tabs = Tabs(labels, m.tab, on_change=set_tab, on_close=close_tab, body=_page(m))
-    end, _ = Tabs(labels, closable=True).measure(width)  # the tabs alone: where the last one ends
     plus = Button("+", on_click=partial(new_tab, kind="ping"), variant="primary", key="new-tab", width=PLUS_WIDTH)
-    return Layers(tabs, Align(plus, margin=(int(tabs.look == "box"), 0, 0, end)), grow=1)
+    return Tabs(labels, m.tab, on_change=set_tab, on_close=close_tab, body=_page(m), trailing=plus, grow=1)
 
 
 def view(m: State) -> Iterator[Any]:

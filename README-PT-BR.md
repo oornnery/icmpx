@@ -88,9 +88,13 @@ icmpx tui                      # interface de terminal
 icmpx gui                      # interface desktop (precisa de icmpx[desktop])
 icmpx ping HOST [-c 4] [-i 1.0] [-s 0] [-W 1.0]
 icmpx trace HOST [-m 30] [-n] [-W 1.0]
+icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 ```
 
-`-c` número de pings, `-i` segundos entre pings, `-s` bytes de carga útil, `-W` timeout em
+O `mtr` atualiza a tabela ao vivo no terminal e deixa a final nele; com a saída redirecionada, imprime só a
+final. `ctrl+c` encerra antes.
+
+`-c` número de pings ou de rodadas do MTR, `-i` segundos entre eles, `-s` bytes de carga útil, `-W` timeout em
 segundos, `-m` número máximo de saltos, `-n` não resolve nomes por DNS reverso.
 
 ## Interface de terminal

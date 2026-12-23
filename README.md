@@ -86,9 +86,13 @@ icmpx tui                      # terminal UI
 icmpx gui                      # desktop UI (needs icmpx[desktop])
 icmpx ping HOST [-c 4] [-i 1.0] [-s 0] [-W 1.0]
 icmpx trace HOST [-m 30] [-n] [-W 1.0]
+icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 ```
 
-`-c` count, `-i` seconds between pings, `-s` payload bytes, `-W` timeout in seconds,
+`mtr` updates its table live in a terminal and leaves the final one there; piped, it prints only that one.
+`ctrl+c` stops it early.
+
+`-c` pings or MTR rounds, `-i` seconds between them, `-s` payload bytes, `-W` timeout in seconds,
 `-m` maximum hops, `-n` skips reverse DNS.
 
 ## Terminal UI

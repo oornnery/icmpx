@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.7] - 2026-12-22
+
+### Added
+
+- `icmpx mtr HOST`: loss and latency of every hop on the command line, live in a terminal, with the final table left
+  there or sent to a pipe.
+
+### Changed
+
+- Needs `tuitela>=0.3.8`.
+
+### Fixed
+
+- Terminal UI: the `+` after the last tab stays whole in a narrow terminal with many tabs open.
+
 ## [0.2.6] - 2026-12-22
 
 ### Changed
