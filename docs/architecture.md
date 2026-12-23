@@ -167,7 +167,7 @@ Most tests replace the network with fake answers and run without a screen. `test
 `uv run task check` runs everything that CI runs.
 
 ```mermaid
-flowchart LR
+flowchart TD
     dev["dev"] -->|pull request| ci["lint and test<br/>Linux, Windows, macOS"]
     ci --> main["main"]
     main -->|"tag vX.Y.Z"| pub["publish"]

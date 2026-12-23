@@ -166,7 +166,7 @@ A maioria dos testes troca a rede por respostas falsas e roda sem tela. `tests/t
 `uv run task check` roda tudo o que o CI roda.
 
 ```mermaid
-flowchart LR
+flowchart TD
     dev["dev"] -->|pull request| ci["lint e test<br/>Linux, Windows, macOS"]
     ci --> main["main"]
     main -->|"tag vX.Y.Z"| pub["publish"]
