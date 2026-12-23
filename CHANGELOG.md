@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.11] - 2026-12-23
+
 ### Added
 
 - Python 3.15, tested on Linux and Windows.
