@@ -240,10 +240,11 @@ Se nenhuma das duas funcionar, a biblioteca levanta `SocketPermissionError`.
 ## Desenvolvimento
 
 [Arquitetura](docs/architecture-PT-BR.md) explica como o código é dividido e como uma sonda funciona.
+[Design](DESIGN-PT-BR.md) tem as regras das duas interfaces.
 
 ```bash
 uv sync                  # instala as dependências, inclusive o grupo dev
-uv sync --extra desktop  # também instala a interface desktop (Python 3.14)
+uv sync --extra desktop  # também instala a interface desktop (Python 3.14 ou mais novo)
 uv run task check        # formatação, lint, markdown, tipos, segurança e testes
 uv run task fmt          # aplica formatação e correções
 uv run pytest            # só os testes

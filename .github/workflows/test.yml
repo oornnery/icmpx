@@ -11,7 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.12", "3.13", "3.14"]
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - os: macos-latest
             python: "3.14"
@@ -26,5 +26,5 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
       - name: Install
-        run: uv sync --locked ${{ matrix.python == '3.14' && '--extra desktop' || '' }}
+        run: uv sync --locked ${{ contains('3.14 3.15', matrix.python) && '--extra desktop' || '' }}
       - run: uv run task test
