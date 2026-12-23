@@ -44,12 +44,6 @@ Requires Python 3.11 or newer.
 
 ### Without Python
 
-On Windows, with winget:
-
-```powershell
-winget install oornnery.icmpx
-```
-
 On Arch Linux, with makepkg (`icmpx` is the terminal UI and the command line, `icmpx-gui` the desktop UI):
 
 ```bash
