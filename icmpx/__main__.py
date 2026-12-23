@@ -6,6 +6,7 @@ import argparse
 import socket
 import sys
 import time
+from collections import deque
 from contextlib import suppress
 from functools import partial
 from itertools import accumulate
@@ -18,20 +19,33 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 PROBES = 3  # per hop of a trace
+TREND = 40  # latest replies in the trend of a ping
 
 
 def _ping(args: argparse.Namespace) -> int:
-    stats = Stats()
+    """A line per reply and, in a terminal, the trend under them: each reply is written over it, then it is redrawn."""
+    stats, line = Stats(), ""
+    rtts: deque[float | None] = deque(maxlen=TREND)
+    shown = _on_terminal()
     with Client(timeout=args.timeout) as client:
         try:
             for _ in range(args.count):
                 reply = client.ping(args.host, 1, size=args.size)[0]
                 stats = stats.add(reply)
-                print(reply, flush=True)
+                rtts.append(reply.rtt)
+                print("\r" * bool(line) + str(reply).ljust(len(line)), flush=True)
+                if shown:
+                    from ._live import trend
+
+                    line = f"Trend  {trend(rtts)}"
+                    print(line, end="", flush=True)
                 if stats.sent < args.count:
                     time.sleep(args.interval)
         except KeyboardInterrupt:
             pass
+        finally:
+            if line:
+                print()
     print(stats)
     return 0 if stats.received else 1
 

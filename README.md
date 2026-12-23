@@ -10,6 +10,8 @@
 ICMP ping and traceroute for Python on Linux, Windows and macOS. Plain functions for scripts, a `Client`
 for loops, and a command line with a terminal UI and a desktop UI.
 
+[Português](https://github.com/oornnery/icmpx/blob/main/README-PT-BR.md) · [Architecture](https://github.com/oornnery/icmpx/blob/main/docs/architecture.md)
+
 ![The desktop UI in the dark theme, after a ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/gui.png)
 
 ![The terminal UI after a ping](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/tui.svg)
@@ -39,6 +41,18 @@ pip install 'icmpx[desktop]'
 ```
 
 Requires Python 3.11 or newer.
+
+### Without Python
+
+The [latest release](https://github.com/oornnery/icmpx/releases/latest) has 64-bit builds with everything inside,
+desktop UI included:
+
+| System  | File        | How to use it                                                                            |
+| ------- | ----------- | ---------------------------------------------------------------------------------------- |
+| Windows | `.msi`      | installs the desktop UI, with a Start menu shortcut                                      |
+| Windows | `.zip`      | portable folder: `icmpx-gui.exe` is the desktop UI, `icmpx.exe` the command line         |
+| Linux   | `.AppImage` | `chmod +x` and run it: the desktop UI; with arguments (`ping 1.1.1.1`), the command line |
+| Linux   | `.tar.gz`   | portable folder: `icmpx-gui` is the desktop UI, `icmpx` the command line                 |
 
 ## Quick start
 
@@ -91,29 +105,29 @@ icmpx mtr HOST [-c 10] [-i 1.0] [-m 30] [-n] [-s 0] [-W 1.0]
 ```
 
 In a terminal, `trace` and `mtr` fill a table in below the prompt as the answers come, and leave it there: what was
-on screen stays. Piped, `trace` prints a line per hop and `mtr` its final table. `ctrl+c` stops early.
+on screen stays. Piped, `trace` prints a line per hop and `mtr` its final table. `ping` prints a line per reply and,
+in a terminal, keeps the trend of the latest ones under them. `ctrl+c` stops early.
 
 `-c` pings or MTR rounds, `-i` seconds between them, `-s` payload bytes, `-W` timeout in seconds,
 `-m` maximum hops, `-n` skips reverse DNS.
 
 A ping:
 
-```console
-$ icmpx ping 1.1.1.1 -c 3
-1.1.1.1 seq=1 ttl=53 rtt=3.71 ms
-1.1.1.1 seq=2 ttl=53 rtt=4.68 ms
-1.1.1.1 seq=3 ttl=53 rtt=3.61 ms
-3 sent, 3 received, 0% loss, min/avg/max/stdev = 3.61/4.00/4.68/0.59 ms
-```
+![icmpx ping: a line per reply and the trend under them](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/cli-ping.svg)
 
-A trace sent to a pipe:
+A trace:
+
+![The icmpx trace table below the prompt](https://raw.githubusercontent.com/oornnery/icmpx/main/docs/cli-trace.svg)
+
+The same trace sent to a pipe:
 
 ```console
 $ icmpx trace www.example.com | cat
  1  192.0.2.1 (gateway.example.net)  2.21 ms  1.29 ms  1.21 ms
  2  *  *  *  *
- 3  198.51.100.17 (core1.example.net)  2.96 ms  3.01 ms  3.29 ms
- 4  203.0.113.10 (www.example.com)  4.06 ms  4.03 ms  4.13 ms
+ 3  198.51.100.5  2.96 ms  3.01 ms  3.29 ms
+ 4  198.51.100.17 (core1.example.net)  4.40 ms  *  4.62 ms
+ 5  203.0.113.10 (www.example.com)  4.06 ms  4.03 ms  4.13 ms
 ```
 
 An MTR while it runs:
@@ -218,6 +232,8 @@ If neither works, the library raises `SocketPermissionError`. `Client(privileged
 skips the ping socket and always uses a raw socket.
 
 ## Development
+
+[Architecture](https://github.com/oornnery/icmpx/blob/main/docs/architecture.md) explains how the code is laid out and how a probe works.
 
 ```bash
 uv sync                  # install dependencies, including the dev group

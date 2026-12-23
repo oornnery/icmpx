@@ -73,3 +73,25 @@ def test_trace_prints_the_hops_found_before_an_interruption(monkeypatch, capsys)
     monkeypatch.setattr(Client, "hops", hops)
     assert main(["trace", TARGET]) == 1
     assert "192.0.2.1" in capsys.readouterr().out
+
+
+def ping(monkeypatch: pytest.MonkeyPatch, terminal: bool) -> int:
+    rtts = iter((5.0, None, 10.0))
+    monkeypatch.setattr(Client, "ping", lambda *_, **__: [Reply(TARGET, 1, addr=TARGET, rtt=next(rtts), type=0)])
+    monkeypatch.setattr("icmpx.__main__._on_terminal", lambda: terminal)
+    return main(["ping", TARGET, "-c", "3", "-i", "0"])
+
+
+def test_ping_keeps_every_reply_above_its_trend(monkeypatch, capsys) -> None:
+    assert ping(monkeypatch, terminal=True) == 0
+    lines = [line.rsplit("\r", 1)[-1].rstrip() for line in capsys.readouterr().out.split("\n")]
+    assert [line.split()[0] for line in lines[:4]] == [TARGET, TARGET, TARGET, "Trend"]
+    assert lines[3] == "Trend  ▄ █"
+    assert lines[4].startswith("3 sent, 2 received")
+
+
+def test_a_piped_ping_has_no_trend(monkeypatch, capsys) -> None:
+    ping(monkeypatch, terminal=False)
+    out = capsys.readouterr().out
+    assert "Trend" not in out
+    assert "\r" not in out
