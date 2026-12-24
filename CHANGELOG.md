@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-23
+
+### Fixed
+
+- Desktop UI on Windows: Quit (`ctrl+q`, the menu and the command palette) closes the app instead of freezing it. The
+  desktop extra needs `pyardor>=0.0.55`.
+
 ## [0.2.11] - 2026-12-23
 
 ### Added
