@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.12] - 2026-12-23
+
+### Fixed
+
+- Desktop UI on Windows: Quit (`ctrl+q`, the menu and the command palette) closes the app instead of freezing it. The
+  desktop extra needs `pyardor>=0.0.55`.
+
 ## [0.2.11] - 2026-12-23
 
 ### Added
@@ -14,7 +21,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- The Windows `.msi` and `.zip` have about a tenth of the size: they no longer carry Qt, which only the Linux window uses.
+- The Windows `.msi` goes from 197 MB to 26 MB and the `.zip` from 228 MB to 27 MB: they no longer carry Qt, which only
+  the Linux window uses.
 - The desktop extra needs `pyardor>=0.0.51`.
 
 ### Documentation
