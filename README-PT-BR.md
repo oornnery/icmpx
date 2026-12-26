@@ -292,4 +292,4 @@ A 0.2 substitui os objetos da 0.1. Nada da 0.1 foi mantido como alias.
 
 ## Licença
 
-MIT. Veja [LICENSE](LICENSE).
+MIT. Veja [LICENSE](https://github.com/oornnery/icmpx/blob/main/LICENSE).

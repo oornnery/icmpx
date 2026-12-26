@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.13] - 2026-12-26
+
+### Changed
+
+- The Windows and Linux downloads of the GitHub release carry `pyardor` 0.0.57.
+
+### Documentation
+
+- Both READMEs show the lint and test status, the latest release and the GitHub downloads, and the license link works on
+  the PyPI page.
+
 ## [0.2.12] - 2026-12-23
 
 ### Fixed

@@ -287,4 +287,4 @@ uv build                 # sdist and wheel in dist/
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/oornnery/icmpx/blob/main/LICENSE).
