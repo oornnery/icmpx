@@ -220,8 +220,8 @@ dracula, kanagawa, everforest, solarized-dark, solarized-light, catppuccin-latte
 
 Runnable scripts in [`examples/`](https://github.com/oornnery/icmpx/tree/main/examples):
 
-| Script                                    | What it shows                                            |
-| ----------------------------------------- | -------------------------------------------------------- |
+| Script                                                                                | What it shows                                            |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | [`ping.py`](https://github.com/oornnery/icmpx/blob/main/examples/ping.py)             | `Client.ping` and printing each `Reply`                  |
 | [`traceroute.py`](https://github.com/oornnery/icmpx/blob/main/examples/traceroute.py) | `Client.traceroute` and printing each `Hop`              |
 | [`monitor.py`](https://github.com/oornnery/icmpx/blob/main/examples/monitor.py)       | several hosts in a loop, with `Stats` per host on Ctrl+C |
