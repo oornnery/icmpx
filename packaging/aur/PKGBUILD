@@ -1,7 +1,7 @@
 # Maintainer: oornnery <https://github.com/oornnery>
 # Installs the portable folder of the GitHub release; nothing is built here.
 pkgname=icmpx-bin
-pkgver=0.2.12
+pkgver=0.2.13
 pkgrel=1
 pkgdesc='ICMP ping, traceroute and MTR: command line, terminal and desktop UI'
 arch=('x86_64')
@@ -20,7 +20,7 @@ source=(
   "LICENSE-${pkgver}::${_raw}/LICENSE"
 )
 sha256sums=(
-  'b145802ed7c94d8a4d6e61548031efd3905e4227a834603427b80f638b04da4e'
+  'cccef0d572241a180ffcc622ca45d0af6f7bed5f1a2f90eb5d45ff373b7a82f2'
   '7cce24a5fd829f135ca552f66ecb4b07b7d9c4d54656d2d5495f8447c2a77140'
   '252c66d3a6cc0c96e40a9e7bc0a5a8361586b747c3c410d1b3bb4b9d0341a426'
   'dd2c8d37c8b0a2d8818805e0145315f07eda32eb3faaaf200506a6b693a4fd2b'
