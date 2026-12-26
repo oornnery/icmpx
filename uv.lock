@@ -400,7 +400,7 @@ wheels = [
 
 [[package]]
 name = "icmpx"
-version = "0.2.12"
+version = "0.2.13"
 source = { editable = "." }
 dependencies = [
     { name = "tuitela" },
@@ -716,7 +716,7 @@ wheels = [
 
 [[package]]
 name = "pyardor"
-version = "0.0.55"
+version = "0.0.57"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyside6", marker = "sys_platform == 'linux'" },
@@ -724,9 +724,9 @@ dependencies = [
     { name = "qtpy", marker = "sys_platform == 'linux'" },
     { name = "tzdata", marker = "sys_platform == 'win32'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5a/cf/57e7c3c1617bc71fd9e7f10955cf7c3c8ba805806e78efc453b6b3ed2fe9/pyardor-0.0.55.tar.gz", hash = "sha256:7f4db629f215c4c80f1a0f34613c59050ef59867880c22d99d084b4b6480239a", size = 3151565, upload-time = "2026-12-24T00:41:39.428Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/e3/d0941dca33f3bd45df7f5948ade81b731b2648b0e681805a009bb84f9740/pyardor-0.0.57.tar.gz", hash = "sha256:64e8ca475ca49cbf1c7436ece6cd09ece744c4e420358eda9f8a312ff57c23ea", size = 3155883, upload-time = "2026-12-26T04:24:49.405Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/53/95dd8aa1098e006be463df73593e45144495a40a5a84addeb94a3f3b1578/pyardor-0.0.55-py3-none-any.whl", hash = "sha256:fdf17253369e629c6c971980a2b88a4e60ed8b1177b8085a08f5a5ac7f855131", size = 3325043, upload-time = "2026-12-24T00:41:38.246Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/02/76f3c692490d8ed13c61a60d0f58971913c25baaeaa9b5a2d854980260ce/pyardor-0.0.57-py3-none-any.whl", hash = "sha256:061d32445535718511776d5d68f9e7900a2ed0b598e4576dd349a85dd6d9e113", size = 3329395, upload-time = "2026-12-26T04:24:47.912Z" },
 ]
 
 [[package]]

@@ -1,11 +1,14 @@
 # icmpx
 
-[![PyPI](https://img.shields.io/pypi/v/icmpx.svg)](https://pypi.org/project/icmpx/)
-[![Python](https://img.shields.io/pypi/pyversions/icmpx.svg)](https://pypi.org/project/icmpx/)
-[![Downloads](https://img.shields.io/pypi/dm/icmpx.svg)](https://pypi.org/project/icmpx/)
-[![Total downloads](https://static.pepy.tech/badge/icmpx)](https://pepy.tech/project/icmpx)
-[![Tests](https://github.com/oornnery/icmpx/actions/workflows/test.yml/badge.svg)](https://github.com/oornnery/icmpx/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/pypi/l/icmpx.svg)](LICENSE)
+[![lint](https://img.shields.io/github/actions/workflow/status/oornnery/icmpx/lint.yml?branch=main&label=lint)](https://github.com/oornnery/icmpx/actions/workflows/lint.yml)
+[![test](https://img.shields.io/github/actions/workflow/status/oornnery/icmpx/test.yml?branch=main&label=test)](https://github.com/oornnery/icmpx/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/oornnery/icmpx)](https://github.com/oornnery/icmpx/releases/latest)
+[![PyPI](https://img.shields.io/pypi/v/icmpx)](https://pypi.org/project/icmpx/)
+[![Python](https://img.shields.io/pypi/pyversions/icmpx)](https://pypi.org/project/icmpx/)
+[![PyPI downloads](https://img.shields.io/pypi/dm/icmpx)](https://pypistats.org/packages/icmpx)
+[![Total PyPI downloads](https://static.pepy.tech/badge/icmpx)](https://pepy.tech/project/icmpx)
+[![GitHub downloads](https://img.shields.io/github/downloads/oornnery/icmpx/total)](https://github.com/oornnery/icmpx/releases)
+[![license](https://img.shields.io/github/license/oornnery/icmpx)](https://github.com/oornnery/icmpx/blob/main/LICENSE)
 
 ICMP ping and traceroute for Python on Linux, Windows and macOS. Plain functions for scripts, a `Client`
 for loops, and a command line with a terminal UI and a desktop UI.
@@ -215,13 +218,13 @@ dracula, kanagawa, everforest, solarized-dark, solarized-light, catppuccin-latte
 
 ## Examples
 
-Runnable scripts in [`examples/`](examples):
+Runnable scripts in [`examples/`](https://github.com/oornnery/icmpx/tree/main/examples):
 
-| Script                                    | What it shows                                            |
-| ----------------------------------------- | -------------------------------------------------------- |
-| [`ping.py`](examples/ping.py)             | `Client.ping` and printing each `Reply`                  |
-| [`traceroute.py`](examples/traceroute.py) | `Client.traceroute` and printing each `Hop`              |
-| [`monitor.py`](examples/monitor.py)       | several hosts in a loop, with `Stats` per host on Ctrl+C |
+| Script                                                                                | What it shows                                            |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| [`ping.py`](https://github.com/oornnery/icmpx/blob/main/examples/ping.py)             | `Client.ping` and printing each `Reply`                  |
+| [`traceroute.py`](https://github.com/oornnery/icmpx/blob/main/examples/traceroute.py) | `Client.traceroute` and printing each `Hop`              |
+| [`monitor.py`](https://github.com/oornnery/icmpx/blob/main/examples/monitor.py)       | several hosts in a loop, with `Stats` per host on Ctrl+C |
 
 ```bash
 uv run python examples/monitor.py 1.1.1.1 8.8.8.8
@@ -284,4 +287,4 @@ uv build                 # sdist and wheel in dist/
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/oornnery/icmpx/blob/main/LICENSE).

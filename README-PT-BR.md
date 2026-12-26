@@ -1,11 +1,14 @@
 # icmpx
 
-[![PyPI](https://img.shields.io/pypi/v/icmpx.svg)](https://pypi.org/project/icmpx/)
-[![Python](https://img.shields.io/pypi/pyversions/icmpx.svg)](https://pypi.org/project/icmpx/)
-[![Downloads](https://img.shields.io/pypi/dm/icmpx.svg)](https://pypi.org/project/icmpx/)
-[![Total downloads](https://static.pepy.tech/badge/icmpx)](https://pepy.tech/project/icmpx)
-[![Tests](https://github.com/oornnery/icmpx/actions/workflows/test.yml/badge.svg)](https://github.com/oornnery/icmpx/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/pypi/l/icmpx.svg)](LICENSE)
+[![lint](https://img.shields.io/github/actions/workflow/status/oornnery/icmpx/lint.yml?branch=main&label=lint)](https://github.com/oornnery/icmpx/actions/workflows/lint.yml)
+[![test](https://img.shields.io/github/actions/workflow/status/oornnery/icmpx/test.yml?branch=main&label=test)](https://github.com/oornnery/icmpx/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/oornnery/icmpx)](https://github.com/oornnery/icmpx/releases/latest)
+[![PyPI](https://img.shields.io/pypi/v/icmpx)](https://pypi.org/project/icmpx/)
+[![Python](https://img.shields.io/pypi/pyversions/icmpx)](https://pypi.org/project/icmpx/)
+[![PyPI downloads](https://img.shields.io/pypi/dm/icmpx)](https://pypistats.org/packages/icmpx)
+[![Total PyPI downloads](https://static.pepy.tech/badge/icmpx)](https://pepy.tech/project/icmpx)
+[![GitHub downloads](https://img.shields.io/github/downloads/oornnery/icmpx/total)](https://github.com/oornnery/icmpx/releases)
+[![license](https://img.shields.io/github/license/oornnery/icmpx)](https://github.com/oornnery/icmpx/blob/main/LICENSE)
 
 Ping e traceroute ICMP para Python no Linux, Windows e macOS. Funções simples para scripts, um `Client`
 para laços de medição, e uma linha de comando com interface de terminal e interface desktop.
@@ -289,4 +292,4 @@ A 0.2 substitui os objetos da 0.1. Nada da 0.1 foi mantido como alias.
 
 ## Licença
 
-MIT. Veja [LICENSE](LICENSE).
+MIT. Veja [LICENSE](https://github.com/oornnery/icmpx/blob/main/LICENSE).
